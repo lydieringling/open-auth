@@ -94,51 +94,6 @@ func LockStatusRegistrations(ctx context.Context, tx *sql.Tx, base, account uuid
 	return out, rows.Err()
 }
 
-func Snapshot(ctx context.Context, tx *sql.Tx, registration, base uuid.UUID) (map[uuid.UUID]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT account_id FROM app_subject WHERE registration_id=? ORDER BY account_id`, registration[:])
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[uuid.UUID]bool)
-	var ids []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	for _, id := range ids {
-		ok, err := Eligible(ctx, tx, id, registration, base)
-		if err != nil {
-			return nil, err
-		}
-		result[id] = ok
-	}
-	return result, nil
-}
-
-func PublishChanges(ctx context.Context, tx *sql.Tx, before map[uuid.UUID]bool, op, registration, base uuid.UUID, immediate bool) error {
-	for id, old := range before {
-		current, err := Eligible(ctx, tx, id, registration, base)
-		if err != nil {
-			return err
-		}
-		if current == old {
-			continue
-		}
-		if err := Publish(ctx, tx, op, registration, id, current, immediate && !current); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func Publish(ctx context.Context, tx *sql.Tx, operation, registration, account uuid.UUID, allowed, immediate bool) error {
 	var subject string
 	var admitted, active bool
@@ -169,31 +124,4 @@ func Publish(ctx context.Context, tx *sql.Tx, operation, registration, account u
 		_, err = tx.ExecContext(ctx, "UPDATE app_subject SET instant_cutoff=? WHERE registration_id=? AND account_id=?", seq, registration[:], account[:])
 	}
 	return err
-}
-
-func ForAccount(ctx context.Context, tx *sql.Tx, id, base uuid.UUID, apps []uuid.UUID) (map[uuid.UUID]bool, error) {
-	result := make(map[uuid.UUID]bool)
-	for _, app := range apps {
-		ok, err := Eligible(ctx, tx, id, app, base)
-		if err != nil {
-			return nil, err
-		}
-		result[app] = ok
-	}
-	return result, nil
-}
-
-func PublishAccountChanges(ctx context.Context, tx *sql.Tx, before map[uuid.UUID]bool, op, id, base uuid.UUID, apps []uuid.UUID) error {
-	for _, app := range apps {
-		ok, err := Eligible(ctx, tx, id, app, base)
-		if err != nil {
-			return err
-		}
-		if before[app] != ok {
-			if err := Publish(ctx, tx, op, app, id, ok, false); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

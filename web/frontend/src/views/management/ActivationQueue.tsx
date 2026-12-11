@@ -1,3 +1,4 @@
+import { useAccountTime } from '../../time/useAccountTime';
 import { useState } from 'react';
 import Stack from '@mui/material/Stack';
 import KeyOutlined from '@mui/icons-material/KeyOutlined';
@@ -27,6 +28,7 @@ export function ApprovalQueues({ accounts = false }: { accounts?: boolean }) {
 const states = ['needs_action', 'mail_pending', 'awaiting_recipient'] as const;
 
 export default function ActivationQueue() {
+  const { format } = useAccountTime();
   const { t } = useTranslation(['management', 'navigation', 'common']);
   const workspace = useWorkspace();
   const system = workspace.kind === 'system';
@@ -54,8 +56,7 @@ export default function ActivationQueue() {
             value ? t(value === 'email' ? 'organizations.credential.sendEmail' : 'organizations.credential.inPerson') : '—' },
           { field: 'mail_state', headerName: t('approvals.mailState'), minWidth: 120,
             valueFormatter: (value: PendingActivation['mail_state']) => value ? t(`approvals.mailStates.${value}`) : '—' },
-          { field: 'action_expires_at', headerName: t('approvals.actionDeadline'), minWidth: 175,
-            valueFormatter: (value?: string) => value ? new Date(value).toLocaleString() : '—' },
+          { field: 'action_expires_at', headerName: t('approvals.actionDeadline'), minWidth: 216, valueFormatter: format },
           recordActions<PendingActivation>(t('fields.actions'), (row) => [{ id: 'activate', icon: <KeyOutlined />,
             label: t(row.channel ? 'approvals.resendActivation' : 'organizations.dialog.activate'), onClick: () => void navigate(detailPath(row)) }]),
         ]} />

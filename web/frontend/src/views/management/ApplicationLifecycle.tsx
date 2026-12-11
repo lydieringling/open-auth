@@ -19,6 +19,9 @@ import MutationForm, { text } from '../../components/forms/MutationForm';
 import { option, NoteField } from '../../components/forms/managementFields';
 import Section from '../../components/common/Section';
 import type { useResource } from '../../hooks/useResource';
+import DateTimeField from '../../components/forms/DateTimeField';
+import { resolveLocalTime, type LocalTime } from '../../time/calendar';
+import { useAccountTime } from '../../time/useAccountTime';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 
 type Action = 'configure' | 'pause' | 'resume' | 'schedule_close' | 'cancel_close' | 'reissue_application' | 'reissue_oidc' | 'close';
@@ -30,8 +33,10 @@ export default function ApplicationLifecycle({ application, section, delivery, o
   delivery: ReturnType<typeof useResource<Delivery>>; onReload: () => void;
 }) {
   const { t } = useTranslation(['management', 'common']);
+  const { zone, format } = useAccountTime();
   const notifications = useNotifications();
   const [action, setAction] = useState<Action>('pause');
+  const [closeInput, setCloseInput] = useState<LocalTime>({ value: '' });
   const [result, setResult] = useState<Result>();
   const root = '/management/registrations/' + application.id;
   const available: Action[] = [
@@ -39,9 +44,11 @@ export default function ApplicationLifecycle({ application, section, delivery, o
     delivery.data?.close_at ? 'cancel_close' : 'schedule_close', 'reissue_application', 'reissue_oidc', 'close',
   ];
   const current = section === 'settings' ? 'configure' : available.includes(action) ? action : available[0];
+  const closeAt = current === 'schedule_close' ? resolveLocalTime(closeInput, zone) : undefined;
 
   function finish(result: Result) {
     onReload();
+    setCloseInput({ value: '' });
     setResult(result);
   }
 
@@ -52,9 +59,9 @@ export default function ApplicationLifecycle({ application, section, delivery, o
           <Section title={t('applications.lifecycle.connectionSummary')}>
             <RecordFields fields={[
               { label: t('fields.state'), value: <StatusChip state={status.state} /> },
-              { label: t('applications.lifecycle.credentialDeadline'), value: status.credential_expires_at && new Date(status.credential_expires_at).toLocaleString() },
+              { label: t('applications.lifecycle.credentialDeadline'), value: format(status.credential_expires_at) },
             ]} />
-            {status.close_at && <Alert severity="warning">{t('applications.lifecycle.plan', { at: new Date(status.close_at).toLocaleString() })}</Alert>}
+            {status.close_at && <Alert severity="warning">{t('applications.lifecycle.plan', { at: format(status.close_at) })}</Alert>}
             {status.unconfirmed_closure && <Alert severity="warning">{t('applications.lifecycle.closedUnconfirmed')}</Alert>}
             {status.needs_reconcile && <Alert severity="warning">{t('applications.lifecycle.reconcile')}</Alert>}
           </Section>
@@ -66,14 +73,14 @@ export default function ApplicationLifecycle({ application, section, delivery, o
               </Box>)}
             </Box>
             {status.oldest_pending_at && <Typography variant="body2" color="text.secondary">
-              {t('applications.lifecycle.oldest', { at: new Date(status.oldest_pending_at).toLocaleString() })}
+              {t('applications.lifecycle.oldest', { at: format(status.oldest_pending_at) })}
             </Typography>}
           </Section>
           <Section title={t('applications.lifecycle.instances')}>
             {status.instances.length ? <List dense disablePadding>{status.instances.map((instance) => (
               <ListItem key={instance.instance_name} disableGutters divider sx={{ gap: 1 }}>
                 <ListItemText primary={instance.instance_name} secondary={t('applications.lifecycle.lastHeartbeat', {
-                  at: new Date(instance.last_heartbeat).toLocaleString(),
+                  at: format(instance.last_heartbeat),
                 })} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
                 <StatusChip state={instance.connected ? 'online' : 'offline'}
                   label={t(instance.connected ? 'applications.lifecycle.online' : 'applications.lifecycle.offline')} />
@@ -92,6 +99,7 @@ export default function ApplicationLifecycle({ application, section, delivery, o
             {available.map((item) => option(item, t(`applications.lifecycle.actions.${item}`)))}
           </Field>}
           {!result && <MutationForm key={application.version + current} endpoint={root + '/lifecycle'} action={t(`applications.lifecycle.actions.${current}`)}
+            disabled={current === 'schedule_close' && !closeAt}
             lookupReceipt onConflict={() => {
               onReload();
               notifications.show(t('common:feedback.staleRecord'), { severity: 'warning', autoHideDuration: 4500 });
@@ -100,11 +108,11 @@ export default function ApplicationLifecycle({ application, section, delivery, o
             fields={(data) => ({
               action: current, expected_version: application.version, reason: text(data, 'reason'),
               ...(current === 'configure' ? {
-                name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')), sync_display_name: data.has('names'),
+                name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')), sync_display_name: data.has('names'), sync_time_zone: data.has('time_zone'),
                 launch_uri: text(data, 'launch').trim() || null,
                 ...(application.state === 'paused' ? { redirect_uri: text(data, 'redirect') } : {}),
               } : {}),
-              ...(current === 'schedule_close' ? { close_at: new Date(text(data, 'close_at')).toISOString() } : {}),
+              ...(closeAt && { close_at: closeAt }),
             })}>
             {current === 'configure' && (
               <>
@@ -118,9 +126,12 @@ export default function ApplicationLifecycle({ application, section, delivery, o
                   helperText={t('applications.fields.launchHint')} slotProps={{ htmlInput: { maxLength: 2048 } }} />
                 <FormControlLabel control={<Checkbox name="names" defaultChecked={application.sync_display_name} />}
                   label={t('applications.lifecycle.syncNames')} />
+                <FormControlLabel control={<Checkbox name="time_zone" defaultChecked={application.sync_time_zone} />}
+                  label={t('applications.lifecycle.syncTimeZones')} />
               </>
             )}
-            {current === 'schedule_close' && <Field label={t('applications.lifecycle.closeAt')} type="datetime-local" name="close_at" required />}
+            {current === 'schedule_close' && <DateTimeField label={t('applications.lifecycle.closeAt')} name="close_at"
+              input={closeInput} onChange={setCloseInput} required />}
             <NoteField />
           </MutationForm>}
         </Section>

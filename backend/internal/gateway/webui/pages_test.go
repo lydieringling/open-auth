@@ -41,8 +41,11 @@ func TestFrontendReadsCurrentBuild(t *testing.T) {
 		last = match[1]
 	}
 	for path, want := range map[string]int{
-		"/onboarding": http.StatusOK, "/onboarding/guide": http.StatusOK, "/onboarding/protocol": http.StatusOK,
-		"/onboarding/missing": http.StatusNotFound,
+		"/manual": http.StatusOK, "/manual/identity": http.StatusOK, "/manual/organization": http.StatusOK,
+		"/manual/applications": http.StatusOK, "/manual/integration": http.StatusOK,
+		"/manual/integration/guide": http.StatusOK, "/manual/integration/protocol": http.StatusOK,
+		"/onboarding": http.StatusNotFound, "/onboarding/guide": http.StatusNotFound,
+		"/onboarding/protocol": http.StatusNotFound, "/onboarding/missing": http.StatusNotFound, "/manual/missing": http.StatusNotFound,
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))

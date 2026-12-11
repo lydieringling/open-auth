@@ -10,8 +10,13 @@ import (
 )
 
 func (g routes) registerMessages(register registerRoute) {
+	g.messageRoutes(register, api+"/management/messages", false)
+	g.messageRoutes(register, api+"/profile/messages", true)
+}
+
+func (g routes) messageRoutes(register registerRoute, path string, self bool) {
 	p := g.platform
-	register("GET "+api+"/management/messages", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+path, g.authenticated(false, self, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		q := r.URL.Query()
 		unread := q.Get("unread")
 		if !httpx.ValidForm(q, "cursor", "unread") || (unread != "" && unread != "true") {
@@ -21,16 +26,16 @@ func (g routes) registerMessages(register registerRoute) {
 		page, err := p.Messages(r.Context(), a, q.Get("cursor"), unread == "true")
 		reply(w, page, err, http.StatusOK)
 	}))
-	register("GET "+api+"/management/messages/unread", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+path+"/unread", g.authenticated(false, self, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		out, err := p.UnreadMessages(r.Context(), a)
 		reply(w, map[string]uint64{"unread": out}, err, http.StatusOK)
 	}))
 	for _, markRead := range []bool{false, true} {
-		pattern := "GET " + api + "/management/messages/{id}"
+		pattern := "GET " + path + "/{id}"
 		if markRead {
-			pattern = "POST " + api + "/management/messages/{id}/read"
+			pattern = "POST " + path + "/{id}/read"
 		}
-		register(pattern, g.protected(markRead, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		register(pattern, g.authenticated(markRead, self, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 			id, err := uuid.Parse(r.PathValue("id"))
 			if err != nil || id == uuid.Nil || (markRead && !httpx.ReadJSON(w, r, &struct{}{})) {
 				httpx.BusinessError(w, engine.ErrInput)

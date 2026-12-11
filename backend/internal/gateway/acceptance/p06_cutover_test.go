@@ -60,30 +60,30 @@ func TestP06ApplicationV2Contracts(t *testing.T) {
 		in := map[string]any{"base_id": f.owner.Base, "app_key": "p06-v2", "name": "Explicit preset", "client_id": "p06-v2-client",
 			"audience": "p06-v2-api", "redirect_uri": s.origin + "/callback/p06-v2", "ttl_seconds": 86400, "reason": "Verify explicit presets"}
 		requestJSON(t, f.admin, s.origin, "POST", endpoint, "", in, nil, 400)
-		in["directory_preset"] = "legacy"
+		in["mapping_mode"] = "legacy"
 		requestJSON(t, f.admin, s.origin, "POST", endpoint, "", in, nil, 400)
 		if count(t, s.db, "SELECT COUNT(*) FROM app_registration WHERE app_key='p06-v2'") != 0 {
 			t.Fatal("an invalid preset created a registration")
 		}
-		in["directory_preset"] = "administrative"
+		in["mapping_mode"] = "complete"
 		requestJSON(t, f.user, s.origin, "POST", endpoint, "", in, nil, 403)
 		var app operation.Result
 		requestJSON(t, f.admin, s.origin, "POST", endpoint, "", in, &app, 200)
 		var policy application.DirectoryStatus
 		appCall(t, s, app.AppCredential, "GET", "/directory/status", nil, &policy, 200)
-		if policy.Preset != "administrative" || policy.LocalAccounts != "maintenance" || policy.Permission != "none" {
+		if policy.MappingMode != "complete" || policy.LocalAccounts != "maintenance" || policy.Permission != "none" {
 			t.Fatal("new administrative registration did not start in maintenance-only mode")
 		}
 		requestJSON(t, f.admin, s.origin, "POST", endpoint+"/"+app.ID.String()+"/directory", "", map[string]string{
 			"permission": "none", "local_accounts": "disabled", "expected_version": "1", "reason": "Verify missing preset",
 		}, nil, 400)
 		p06Configure(t, f, f.admin, app.ID, "1", "legacy", "none", "disabled", false, nil, 400)
-		p06Configure(t, f, f.admin, app.ID, "1", "administrative", "lookup", "maintenance", false, nil, 400)
-		p06Configure(t, f, f.admin, app.ID, "1", "production", "mirror", "unmapped", false, nil, 400)
+		p06Configure(t, f, f.admin, app.ID, "1", "administrative", "lookup", "unmapped", false, nil, 400)
+		p06Configure(t, f, f.admin, app.ID, "1", "production", "lookup", "unmapped", true, nil, 400)
 		p06Configure(t, f, f.user, app.ID, "1", "production", "none", "disabled", false, nil, 403)
 		p06Configure(t, f, f.admin, app.ID, "1", "production", "none", "disabled", false, nil, 200)
 		appCall(t, s, app.AppCredential, "GET", "/directory/status", nil, &policy, 200)
-		if policy.Preset != "production" || policy.LocalAccounts != "disabled" || policy.ScopeVersion != 2 || policy.Epoch == uuid.Nil {
+		if policy.MappingMode != "partial" || policy.LocalAccounts != "disabled" || policy.ScopeVersion != 2 || policy.Epoch == uuid.Nil {
 			t.Fatal("configuration did not apply the explicit production preset")
 		}
 	})

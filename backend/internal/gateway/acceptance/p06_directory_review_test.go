@@ -42,7 +42,7 @@ func TestP06DirectoryLivePreset(t *testing.T) {
 	requestJSON(t, ops, prod.origin, "POST", "/organizations", "", map[string]string{"name": "P06 working site"}, &site, 201)
 	requestJSON(t, ops, prod.origin, "POST", "/personnel", "", map[string]string{"display_name": "P06 current worker"}, &worker, 201)
 
-	// Let a valid batch reach its final policy check, then change the preset
+	// Let a valid batch reach its final policy check, then change its authorization
 	// while the original process and its business transaction remain open.
 	check.Store(2)
 	result := make(chan error, 1)
@@ -73,24 +73,14 @@ func TestP06DirectoryLivePreset(t *testing.T) {
 	}
 	func() {
 		defer close(release)
-		p06Configure(t, f, f.admin, prod.app.ID, "2", "administrative", "mirror", "maintenance", false, nil, 200)
+		p06Configure(t, f, f.admin, prod.app.ID, "2", "production", "none", "disabled", false, nil, 200)
 	}()
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	for _, attempt := range []struct {
-		path string
-		body any
-	}{
-		{"/organizations", map[string]string{"name": "P06 forbidden site"}},
-		{"/personnel", map[string]string{"display_name": "P06 forbidden worker"}},
-		{"/personnel/import", map[string]any{"people": []map[string]string{{"display_name": "P06 forbidden batch"}}}},
-		{"/relations", map[string]string{"organization_id": site.ID, "person_id": worker.ID, "position": "Operator"}},
-		{"/personnel/" + worker.ID + "/map", map[string]any{"identity": appdirectory.Identity{Issuer: f.s.origin, Subject: f.owner.ID.String()}, "confirm": true}},
-		{"/personnel/" + worker.ID + "/disable", nil},
-	} {
-		requestJSON(t, ops, prod.origin, "POST", attempt.path, "", attempt.body, nil, 403)
-	}
+	requestJSON(t, ops, prod.origin, "POST", "/personnel", "", map[string]string{
+		"display_name": "Denied local login", "login": "denied-local", "password": testSecret(18),
+	}, nil, 403)
 	if err := prod.node.SyncDirectory(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +91,7 @@ func TestP06DirectoryLivePreset(t *testing.T) {
 		count(t, f.s.db, "SELECT COUNT(*) FROM app_directory_snapshot WHERE registration_id=?", prod.app.ID[:]) != 0 {
 		t.Fatal("the running production pilot changed its personnel system or consumed the new mirror")
 	}
-	t.Log("R01 live preset switch rejected six production write routes with 403 and rolled back a two-person import at commit")
+	t.Log("Authorization change rolled back a two-person import at its final policy recheck")
 }
 
 func TestP06DirectoryCredentialRotation(t *testing.T) {
@@ -177,7 +167,7 @@ func TestP06DirectoryPauseResume(t *testing.T) {
 	f := newM3Fixture(t)
 	s := f.s
 	app := f.register(t, "p06-pause-directory")
-	p06Configure(t, f, f.admin, app.ID, "1", "administrative", "mirror", "maintenance", false, nil, 200)
+	p06Configure(t, f, f.admin, app.ID, "1", "production", "mirror", "maintenance", false, nil, 200)
 	client, err := appdirectory.New(s.db, nil, s.origin, app.ID, app.AppCredential)
 	if err != nil {
 		t.Fatal(err)

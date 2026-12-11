@@ -20,6 +20,7 @@ func registerDirectory(register func(string, string, http.HandlerFunc), apps *ap
 		reply(w, out, err)
 	})
 	register("POST", path+"/lookup", directoryPost(apps.DirectoryLookup))
+	register("POST", path+"/mapping-review", directoryPost(apps.ConfirmMappingReview))
 	register("POST", path+"/snapshots", directoryPost(apps.StartDirectorySnapshot))
 	register("POST", path+"/snapshots/page", directoryPost(apps.DirectorySnapshotPage))
 	register("POST", path+"/snapshots/ack", directoryPost(apps.AckDirectorySnapshot))

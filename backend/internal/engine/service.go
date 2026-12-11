@@ -30,6 +30,7 @@ type AccountAuthority interface {
 	LockAccount(context.Context, *sql.Tx, uuid.UUID) (uint64, bool, error)
 	PlatformLoginEligible(context.Context, *sql.Tx, uuid.UUID) (bool, error)
 	LockRegistration(context.Context, *sql.Tx, uuid.UUID) error
+	ApplicationLaunchPolicy(context.Context, *sql.Tx, uuid.UUID, uuid.UUID) (uint64, bool, error)
 }
 
 type Service struct {

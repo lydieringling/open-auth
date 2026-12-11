@@ -33,6 +33,8 @@ import { useSession } from '../../router/session';
 import { orgPath, useWorkspace } from '../../router/workspaceContext';
 import { ChangeDuty, CreateOrganization, EditOrganization } from './OrganizationForms';
 import SystemOrganizationTree from './SystemOrganizationTree';
+import { PositionDictionary, RosterVisibilityForm } from './OrganizationSource';
+import { useAccountTime } from '../../time/useAccountTime';
 
 const directoryPath = '/system/organizations';
 
@@ -62,6 +64,7 @@ function OrganizationDirectory() {
 
 function OrganizationRecord({ target, child }: { target: string; child: boolean }) {
   const { t } = useTranslation(['management', 'navigation', 'common']);
+  const { format } = useAccountTime();
   const label = useDomainLabel();
   const workspace = useWorkspace();
   const { me, reload: reloadSession } = useSession();
@@ -144,6 +147,7 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
                   <Stack direction="row" useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
                     <StatusChip state={row.bootstrap.state} />
                     {row.bootstrap.state === 'pending' && t(row.bootstrap.candidate_accepted_at ? 'workspace.invitationAccepted' : 'workspace.invitationWaiting')}
+                    {row.bootstrap.candidate_accepted_at && <Typography variant="body2">{format(row.bootstrap.candidate_accepted_at)}</Typography>}
                     <Button component={Link} to={`/system/approvals/${row.bootstrap.id}/system`}>{t('workspace.invitation')}</Button>
                   </Stack>
                 </Section>
@@ -157,6 +161,8 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
                   description: t('navigation:entry.organizationGrants') }] : []),
               ]} />}
               {child && row.state === 'active' && <ChildDuty key={revision} target={target} path={path} />}
+              {canOpenMembers && <RosterVisibilityForm key={target} organization={row} refresh={refresh} />}
+              {canOpenMembers && row.kind === 'base' && <PositionDictionary key={target + ':' + revision} base={row.id} />}
               {(showPending || canCreate) && <Box sx={{
                 display: 'grid', alignItems: 'start', gap: 2,
                 gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: showPending && canCreate ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' },

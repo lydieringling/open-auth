@@ -80,48 +80,17 @@ func TestCrossBaseAccountAcrossRegistrations(t *testing.T) {
 	if beforeA.Subject != beforeB.Subject || beforeA.RegistrationID == beforeB.RegistrationID {
 		t.Fatal("the same account must be admitted independently by both applications")
 	}
-	existingSSO := browserCookie(browser, s.origin, "open_auth_sso")
-	for _, path := range []string{"/platform/login", "/login"} {
-		res, err := browser.Get(s.origin + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertStatus(t, res, 303)
-		start, err := res.Location()
-		res.Body.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err = browser.Get(start.String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertStatus(t, res, 200)
-		res.Body.Close()
-		if browserCookie(browser, s.origin, "open_auth_interaction") == "" ||
-			browserCookie(browser, s.origin, "open_auth_sso") != existingSSO {
-			t.Fatalf("%s must offer credential entry and preserve the business SSO cookie", path)
+	for _, path := range []string{"/platform/login", "/platform/login?return=%2Fsystem"} {
+		authorize := pilotRedirect(t, browser, s.origin+path)
+		callback := pilotRedirect(t, browser, authorize.String())
+		if landing := pilotRedirect(t, browser, callback.String()); landing.Path != "/account/applications" {
+			t.Fatalf("cross-base platform login returned %s", landing.Path)
 		}
 	}
-	interaction := browserCookie(browser, s.origin, "open_auth_interaction")
-	res, err := browser.PostForm(s.origin+"/oidc/login", url.Values{
-		"username": {created.Login}, "password": {password}, "interaction": {interaction},
-	})
-	if err != nil {
-		t.Fatal(err)
+	if me := p06Me(t, s, browser); me.ID != created.ID || me.Kind != "cross_base" || me.System || len(me.Memberships)+len(me.Duties) != 0 {
+		t.Fatal("cross-base login did not establish a restricted session")
 	}
-	assertStatus(t, res, 303)
-	callback, err := res.Location()
-	res.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err = browser.Get(callback.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertBusinessError(t, res, 400, "INVALID_OR_EXPIRED")
-	requestJSON(t, browser, s.origin, "GET", "/v1/management/me", "", nil, nil, 401)
+	requestJSON(t, browser, s.origin, "GET", "/v1/management/directory", "", nil, nil, 403)
 
 	status := func(frozen bool) operation.Result {
 		t.Helper()
@@ -133,6 +102,7 @@ func TestCrossBaseAccountAcrossRegistrations(t *testing.T) {
 		return out
 	}
 	freeze := status(true)
+	requestJSON(t, browser, s.origin, "GET", "/v1/profile", "", nil, nil, 401)
 	if count(t, s.db, "SELECT COUNT(*) FROM outbox_event WHERE operation_id=? AND event_type='access_revoked'", freeze.Operation[:]) != 2 {
 		t.Fatal("freezing did not publish revocation in both registrations")
 	}

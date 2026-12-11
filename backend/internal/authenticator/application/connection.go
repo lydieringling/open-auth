@@ -351,16 +351,20 @@ type KnownSubject struct {
 	Eligible    bool   `json:"eligibility"`
 	Cutoff      uint64 `json:"instant_cutoff,string"`
 	DisplayName string `json:"display_name,omitempty"`
+	TimeZone    string `json:"time_zone,omitempty"`
 }
 
 func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject string) (KnownSubject, error) {
 	out := KnownSubject{Subject: subject}
 	var id uuid.UUID
-	var active bool
-	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,a.display_name,
+	var active, clientEnabled bool
+	var timeZone string
+	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,a.display_name,IF(r.sync_time_zone,a.time_zone,''),
+		EXISTS(SELECT 1 FROM oidc_client c WHERE c.registration_id=s.registration_id AND c.enabled),
 		a.state='active' AND NOT a.frozen AND o.state='active' FROM app_subject s JOIN account a ON a.id=s.account_id
+		JOIN app_registration r ON r.id=s.registration_id
 		JOIN organization o ON o.id=? WHERE s.registration_id=? AND s.external_subject=? AND s.first_admitted_at IS NOT NULL`,
-		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &out.DisplayName, &active)
+		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &out.DisplayName, &timeZone, &clientEnabled, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, authenticator.ErrMissing
 	}
@@ -372,6 +376,9 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 	}
 	if active && r.state == "active" {
 		out.Eligible, err = entitlement.Eligible(ctx, tx, id, r.id, r.base)
+	}
+	if out.Eligible && clientEnabled {
+		out.TimeZone = timeZone
 	}
 	return out, err
 }

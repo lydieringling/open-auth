@@ -177,14 +177,13 @@ async function assertAuthBrand(page) {
 
 async function publicFlow(page) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, '/onboarding', '应用接入');
+  await open(page, '/manual', '系统手册');
   await assertPageHeader(page);
-  await page.getByText('v2', { exact: true }).waitFor();
   const logo = openLink(page.getByRole('banner'), 'OpenAuth').locator('img');
   assert.equal(await logo.getAttribute('src'), await page.locator('link[rel="icon"]').getAttribute('href'));
   await logo.evaluate((image) => image.decode());
   for (const [path, title] of [['guide', '接入指南'], ['protocol', '接入协议']]) {
-    await open(page, '/onboarding/' + path, title);
+    await open(page, '/manual/integration/' + path, title);
     const header = await assertPageHeader(page);
     const source = openLink(header, '查看原文');
     assert.equal(await source.getAttribute('href'), '/v2/public/integration/' + path + '.md');
@@ -560,7 +559,7 @@ async function dutyAndSidebarFlow(page) {
 }
 
 function messageButton(page) {
-  return page.getByRole('link', { name: /^站内消息/ });
+  return page.getByRole('button', { name: /^站内消息/ });
 }
 
 async function waitForMessage(page, requestId, kind) {
@@ -585,6 +584,8 @@ async function viewMessage(page, label, requestId, kind) {
   await page.bringToFront();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await messageButton(page).click();
+  await page.getByRole('dialog', { name: '通知预览' }).waitFor();
+  await messageButton(page).click();
   await heading(page, '站内消息');
   const unreadList = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -593,7 +594,7 @@ async function viewMessage(page, label, requestId, kind) {
   await action(page, '仅看未读').click();
   const { data: unread } = await (await unreadList).json();
   assert(unread.some((item) => item.id === id));
-  await openLink(page, `站内消息 · ${unread.length} 条未读`).waitFor();
+  await page.getByRole('button', { name: `站内消息 · ${unread.length} 条未读`, exact: true }).waitFor();
   const message = page.getByRole('main').locator(`a[href="/account/messages/${id}"]`);
   await message.waitFor();
   assert.match(await message.innerText(), label);
@@ -917,12 +918,12 @@ async function systemFlow(page, staffId) {
     await registration.locator('[name="' + name + '"]').fill(value);
   }
   assert(await action(registration, '登记并生成凭证').isDisabled());
-  const preset = registration.getByRole('combobox', { name: /^人员管理预设/ });
-  assert.equal((await preset.innerText()).trim(), '请选择人员管理预设');
+  const preset = registration.getByRole('combobox', { name: /^人员映射模式/ });
+  assert.equal((await preset.innerText()).trim(), '请选择人员映射模式');
   await preset.click();
-  const placeholder = page.getByRole('option', { name: '请选择人员管理预设', exact: true });
+  const placeholder = page.getByRole('option', { name: '请选择人员映射模式', exact: true });
   assert(await placeholder.isDisabled());
-  await page.getByRole('option', { name: '生产类', exact: true }).click();
+  await page.getByRole('option', { name: '部分映射', exact: true }).click();
   await preset.click();
   assert(await placeholder.isDisabled());
   await page.keyboard.press('Escape');
@@ -1086,8 +1087,7 @@ async function p06SystemFlow(page) {
   await page.getByRole('gridcell', { name: 'P04 Member', exact: true }).waitFor();
 
   await open(page, record + '?view=directory', 'M3 p04');
-  await select(page, '人员管理预设', '行政类');
-  await page.getByRole('checkbox', { name: '允许同步组织、人员及直属关系' }).check();
+  await select(page, '目录权限', '镜像目录');
   await page.locator('textarea[name="reason"]').fill('P06 directory authorization from the production build');
   const changed = page.waitForResponse((response) => response.url().endsWith('/directory') && response.request().method() === 'POST');
   await action(page, '保存目录授权').click();

@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/authenticator/session"
@@ -20,7 +19,7 @@ import (
 
 func (g routes) registerManagement(register registerRoute) {
 	p := g.platform
-	register("GET "+api+"/management/me", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+api+"/management/me", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.Me, r.Context(), a)
 	}))
 	register("GET "+api+"/management/me/organizations/{id}/members", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
@@ -54,10 +53,10 @@ func (g routes) registerManagement(register registerRoute) {
 		out, err := p.DirectoryPath(r.Context(), a, id)
 		reply(w, out, err, http.StatusOK)
 	}))
-	register("GET "+api+"/management/me/applications", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+api+"/management/me/applications", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.Applications.PersonalApplications, r.Context(), a)
 	}))
-	register("POST "+api+"/management/me/applications/{id}/launch", g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("POST "+api+"/management/me/applications/{id}/launch", g.authenticated(true, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil || id == uuid.Nil || !httpx.ReadJSON(w, r, &struct{}{}) {
 			httpx.BusinessError(w, engine.ErrInput)
@@ -84,12 +83,13 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		q := r.URL.Query()
-		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind", "hire_from", "hire_to") {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
 		out, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
 			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
+			HireFrom: q.Get("hire_from"), HireTo: q.Get("hire_to"),
 		}, false)
 		reply(w, out, err, http.StatusOK)
 	}))
@@ -120,12 +120,13 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		q := r.URL.Query()
-		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind", "hire_from", "hire_to") {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
 		page, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
 			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
+			HireFrom: q.Get("hire_from"), HireTo: q.Get("hire_to"),
 		}, true)
 		if err != nil {
 			httpx.BusinessError(w, err)
@@ -227,18 +228,12 @@ func (g routes) registerManagement(register registerRoute) {
 	register("POST "+api+"/management/accounts/{id}/status", writePlatformID(g, p.ChangeStatus))
 	register("POST "+api+"/management/accounts/{id}/display-name", writePlatformID(g, p.Profiles.ManagedName))
 	register("POST "+api+"/management/accounts/{id}/login-alias", writePlatformID(g, p.ManageAlias))
+	register("POST "+api+"/management/accounts/{id}/hire-date", writePlatformID(g, p.SetHireDate))
 	register("POST "+api+"/management/accounts/{id}/credential-actions", writePlatformID(g, p.Credentials.IssueCredential))
 	register("POST "+api+"/management/registrations", writePlatform(g, p.Applications.RegisterApplication))
 	register("POST "+api+"/management/grants", writePlatform(g, p.Applications.Grant))
 	register("POST "+api+"/management/grants/{id}/revoke", writePlatformID(g, p.Applications.RevokeGrant))
-	type profile struct {
-		Display string `json:"display_name"`
-		Phone   string `json:"phone"`
-		Version uint64 `json:"expected_version,string"`
-	}
-	register("POST "+api+"/management/me/profile", writePlatform(g, func(ctx context.Context, a session.Actor, key string, in profile) (operation.Result, error) {
-		return p.UpdateProfile(ctx, a, key, strings.TrimSpace(in.Display), strings.TrimSpace(in.Phone), in.Version)
-	}))
+	register("POST "+api+"/management/me/profile", writeSelf(g, p.Profiles.UpdateDetails))
 }
 
 func safeCSV(value string) string {

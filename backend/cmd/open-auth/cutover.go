@@ -14,14 +14,14 @@ type cutoverRegistration struct {
 	ID                string     `json:"registration_id"`
 	Key               string     `json:"app_key"`
 	State             string     `json:"state"`
-	Preset            string     `json:"preset"`
+	MappingMode       string     `json:"mapping_mode"`
 	RecordedInstances uint64     `json:"recorded_instances"`
 	LastHeartbeat     *time.Time `json:"last_heartbeat,omitempty"`
 	BlocksCutover     bool       `json:"blocks_cutover"`
 }
 
 func checkApplicationCutover(ctx context.Context, db *sql.DB, output io.Writer) error {
-	rows, err := db.QueryContext(ctx, `SELECT LOWER(BIN_TO_UUID(r.id)),r.app_key,r.state,COALESCE(d.preset,''),
+	rows, err := db.QueryContext(ctx, `SELECT LOWER(BIN_TO_UUID(r.id)),r.app_key,r.state,COALESCE(d.mapping_mode,''),
 		COALESCE(i.instances,0),i.last_heartbeat FROM app_registration r
 		LEFT JOIN app_directory d ON d.registration_id=r.id
 		LEFT JOIN (SELECT registration_id,COUNT(*) AS instances,MAX(last_heartbeat) AS last_heartbeat
@@ -35,10 +35,10 @@ func checkApplicationCutover(ctx context.Context, db *sql.DB, output io.Writer) 
 	blockers := 0
 	for rows.Next() {
 		var r cutoverRegistration
-		if err := rows.Scan(&r.ID, &r.Key, &r.State, &r.Preset, &r.RecordedInstances, &r.LastHeartbeat); err != nil {
+		if err := rows.Scan(&r.ID, &r.Key, &r.State, &r.MappingMode, &r.RecordedInstances, &r.LastHeartbeat); err != nil {
 			return errors.New("application cutover inventory is unavailable")
 		}
-		r.BlocksCutover = r.State != "closed" && r.Preset != "administrative" && r.Preset != "production"
+		r.BlocksCutover = r.State != "closed" && r.MappingMode != "complete" && r.MappingMode != "partial"
 		if r.BlocksCutover {
 			blockers++
 		}

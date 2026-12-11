@@ -19,15 +19,16 @@ import (
 
 func (g routes) registerM3(register registerRoute) {
 	p := g.platform
-	register("GET "+api+"/profile", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+api+"/profile", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		out, err := p.Profiles.Read(r.Context(), a)
 		if err == nil {
 			w.Header().Set("ETag", httpx.ETag(out.Version))
 		}
 		reply(w, out, err, http.StatusOK)
 	}))
-	register("PATCH "+api+"/profile/display-name", writePlatform(g, p.Profiles.Name))
-	register("PATCH "+api+"/profile/phone", g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("PATCH "+api+"/profile/display-name", writeSelf(g, p.Profiles.Name))
+	register("PATCH "+api+"/profile/time-zone", writeSelf(g, p.Profiles.SetTimeZone))
+	register("PATCH "+api+"/profile/phone", g.authenticated(true, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		var in struct {
 			Phone   jsontext.Value `json:"phone"`
 			Version uint64         `json:"expected_version,string"`
@@ -40,7 +41,7 @@ func (g routes) registerM3(register registerRoute) {
 		out, err := p.Profiles.Phone(r.Context(), a, r.Header.Get("Idempotency-Key"), profile.PhonePatch{Phone: value, Version: in.Version})
 		reply(w, out, err, http.StatusOK)
 	}))
-	register("GET "+api+"/profile/avatar", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("GET "+api+"/profile/avatar", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		img, state, err := p.Profiles.Avatar(r.Context(), a)
 		if err != nil {
 			httpx.BusinessError(w, err)
@@ -53,7 +54,7 @@ func (g routes) registerM3(register registerRoute) {
 		}
 		httpx.WriteImage(w, img)
 	}))
-	writeAvatar := g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	writeAvatar := g.authenticated(true, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		version, ok := httpx.VersionHeader(w, r)
 		if !ok || r.URL.RawQuery != "" {
 			if ok {

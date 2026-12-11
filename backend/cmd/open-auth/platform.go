@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/credential"
 	"open-auth/internal/authenticator/session"
@@ -42,42 +43,64 @@ func safeInitializationError(err error) error {
 	return errors.New("check the deployment inputs, configured platform client and database")
 }
 
-func (p mailProbe) send(ctx context.Context, from string, m credential.DeliveryMail) error {
+type smtpEnvelope struct {
+	conn   net.Conn
+	client *smtp.Client
+	from   string
+}
+
+func (p mailProbe) prepare(ctx context.Context, from string) (smtpEnvelope, error) {
 	host, _, _ := net.SplitHostPort(p.endpoint)
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", p.endpoint)
 	if err != nil {
-		return err
+		return smtpEnvelope{}, err
 	}
-	defer conn.Close()
+	prepared := false
+	defer func() {
+		if !prepared {
+			conn.Close()
+		}
+	}()
 	cancel := context.AfterFunc(ctx, func() { conn.Close() })
 	defer cancel()
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return err
+		return smtpEnvelope{}, err
 	}
-	defer c.Close()
 	if p.requireTLS {
 		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
-			return err
+			return smtpEnvelope{}, err
 		}
 	}
 	if p.username != "" {
 		if err := c.Auth(smtp.PlainAuth("", p.username, p.password, host)); err != nil {
-			return err
+			return smtpEnvelope{}, err
 		}
 	}
 	if err := c.Mail(from); err != nil {
+		return smtpEnvelope{}, err
+	}
+	prepared = true
+	return smtpEnvelope{conn: conn, client: c, from: from}, nil
+}
+
+func (p smtpEnvelope) send(ctx context.Context, m credential.DeliveryMail) error {
+	cancel := context.AfterFunc(ctx, func() { p.conn.Close() })
+	defer cancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := p.conn.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	if err := p.client.Rcpt(m.Recipient); err != nil {
 		return err
 	}
-	if err := c.Rcpt(m.Recipient); err != nil {
-		return err
-	}
-	d, err := c.Data()
+	d, err := p.client.Data()
 	if err != nil {
 		return err
 	}
-	message := strings.Join([]string{"From: " + from, "To: " + m.Recipient, "Subject: " + mime.QEncoding.Encode("UTF-8", m.Subject),
-		"MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "", "" + m.Body}, "\r\n")
+	message := strings.Join([]string{"From: " + p.from, "To: " + m.Recipient, "Subject: " + mime.QEncoding.Encode("UTF-8", m.Subject),
+		"MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "", m.Body}, "\r\n")
 	if _, err := d.Write([]byte(message)); err != nil {
 		return err
 	}
@@ -89,18 +112,10 @@ func (d *dependencies) deliver(ctx context.Context, p *credential.Service, from 
 	defer ticker.Stop()
 	for {
 		work, cancel := context.WithTimeout(ctx, requestBudget)
-		m, err := p.PendingMail(work)
+		job, err := p.NextMail(work)
 		cancel()
-		if err == nil {
-			var sendErr error
-			if m.Sendable() {
-				send, cancel := context.WithTimeout(ctx, requestBudget)
-				sendErr = d.smtp.send(send, from, m)
-				cancel()
-			}
-			complete, cancel := context.WithTimeout(ctx, requestBudget)
-			_ = p.FinishMail(complete, m, sendErr)
-			cancel()
+		if err == nil && job.ID != uuid.Nil {
+			d.deliverMail(ctx, p, job, from)
 		}
 		select {
 		case <-ctx.Done():
@@ -108,4 +123,25 @@ func (d *dependencies) deliver(ctx context.Context, p *credential.Service, from 
 		case <-ticker.C:
 		}
 	}
+}
+
+func (d *dependencies) deliverMail(ctx context.Context, p *credential.Service, job credential.MailJob, from string) {
+	prepare, cancel := context.WithTimeout(ctx, requestBudget)
+	envelope, prepareErr := d.smtp.prepare(prepare, from)
+	cancel()
+	if prepareErr == nil {
+		defer envelope.conn.Close()
+	}
+
+	work, cancel := context.WithTimeout(ctx, 2*requestBudget)
+	defer cancel()
+	_ = p.DeliverMail(work, job, func(mail credential.DeliveryMail) error {
+		if prepareErr != nil {
+			return prepareErr
+		}
+		// Leave time for the database to record the outcome after SMTP accepts or times out.
+		handoff, cancel := context.WithTimeout(work, 2*time.Second)
+		defer cancel()
+		return envelope.send(handoff, mail)
+	})
 }

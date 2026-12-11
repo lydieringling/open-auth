@@ -13,8 +13,10 @@ import type { Profile, Result } from '../../api/management';
 import { Failure } from '../../components/common/Feedback';
 import Field from '../../components/forms/Field';
 import MutationForm from '../../components/forms/MutationForm';
+import TimeZoneField from '../../components/forms/TimeZoneField';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useSession } from '../../router/session';
+import { accountTimeZone } from '../../time/calendar';
 
 export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   profile: Profile;
@@ -22,10 +24,12 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   reloadProfile: () => void;
 }) {
   const { t } = useTranslation(['management', 'common']);
-  const { reload: reloadSession } = useSession();
+  const { me, reload: reloadSession, savedTimeZone } = useSession();
+  const lookupReceipt = me.kind !== 'cross_base';
   const notifications = useNotifications();
   const [name, setName] = useState(profile.display_name);
   const [phone, setPhone] = useState(profile.phone ?? '');
+  const [zone, setZone] = useState(() => accountTimeZone(profile.time_zone));
   const [submittedVersion, setSubmittedVersion] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef<{ file?: File; key: string; version: string } | null>(null);
@@ -35,7 +39,8 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   const [uncertainAvatar, setUncertainAvatar] = useState(false);
   const displayName = name.trim();
   const contactPhone = phone.trim();
-  const changed = displayName !== profile.display_name.trim() || contactPhone !== (profile.phone ?? '').trim();
+  const zoneChanged = zone !== accountTimeZone(profile.time_zone);
+  const changed = displayName !== profile.display_name.trim() || contactPhone !== (profile.phone ?? '').trim() || zoneChanged;
   const awaitingProfile = refreshing || submittedVersion === profile.version;
   const avatarDisabled = uploading || uncertainAvatar || awaitingProfile;
   const uploadLabel = t('account.uploadAvatar');
@@ -43,7 +48,6 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   function saved(version: string) {
     setSubmittedVersion(version);
     reloadProfile();
-    reloadSession();
     notifications.show(t('account.profileSaved'), { severity: 'success', autoHideDuration: 3000 });
   }
 
@@ -60,7 +64,7 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
     const change = pending.current ?? { file, key: crypto.randomUUID(), version: profile.version };
     pending.current = change;
     try {
-      if (uncertainAvatar) {
+      if (uncertainAvatar && lookupReceipt) {
         try {
           await get<Result>('/management/operations/by-key/' + change.key);
         } catch (failure) {
@@ -73,6 +77,7 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
       pending.current = null;
       setUncertainAvatar(false);
       saved(change.version);
+      reloadSession();
     } catch (failure) {
       setAvatarError(failure);
       const retry = !(failure instanceof ApiError) || failure.status >= 500;
@@ -88,10 +93,16 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
 
   return (
     <Box sx={{ maxWidth: '40rem' }}>
-      <MutationForm endpoint="/management/me/profile" action={t('account.saveProfile')} lookupReceipt
+      <MutationForm endpoint="/management/me/profile" action={t('account.saveProfile')} lookupReceipt={lookupReceipt}
         disabled={!changed || !displayName || avatarDisabled}
-        fields={() => ({ display_name: displayName, phone: contactPhone, expected_version: profile.version })}
-        onSuccess={() => saved(profile.version)} onConflict={refreshConflict}>
+        fields={() => ({
+          display_name: displayName, phone: contactPhone, expected_version: profile.version,
+          ...(zoneChanged && { time_zone: zone }),
+        })}
+        onSuccess={(result) => {
+          saved(profile.version);
+          if (zoneChanged) savedTimeZone(zone, result.version);
+        }} onConflict={refreshConflict}>
         <Stack direction="row" useFlexGap sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
           <Tooltip title={uploadLabel}>
             <span>
@@ -116,12 +127,13 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
         </Stack>
         {avatarError !== undefined && <Failure error={avatarError} />}
         {uncertainAvatar && <Alert severity="warning" action={<Button type="button" disabled={uploading || awaitingProfile} onClick={() => void submitAvatar()}>
-          {t('common:feedback.checkReceipt')}
-        </Button>}>{t('common:feedback.receiptPending')}</Alert>}
+          {t(lookupReceipt ? 'common:feedback.checkReceipt' : 'common:feedback.retrySubmit')}
+        </Button>}>{t(lookupReceipt ? 'common:feedback.receiptPending' : 'common:feedback.retryPending')}</Alert>}
         <Field label={t('common:fields.displayName')} name="name" required autoComplete="name" value={name}
           onChange={(event) => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 160 } }} />
         <Field label={t('account.phoneOptional')} name="phone" type="tel" autoComplete="tel" value={phone}
           onChange={(event) => setPhone(event.target.value)} slotProps={{ htmlInput: { maxLength: 32 } }} />
+        <TimeZoneField value={zone} onChange={setZone} />
       </MutationForm>
     </Box>
   );

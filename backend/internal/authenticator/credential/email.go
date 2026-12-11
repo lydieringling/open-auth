@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/config/secret"
@@ -79,6 +80,10 @@ func (p *Service) StartEmail(ctx context.Context, a session.Actor, key string, i
 			return operation.Result{}, err
 		}
 		if err := p.enqueueMail(ctx, tx, op, a.ID, emailVersion, "verify_address", display, id, code); err != nil {
+			return operation.Result{}, err
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID}
+		if err := log.Record(ctx, tx, a.ID, memberactivity.Change{Category: "credential", Action: "verify_email", Result: "issued", After: maskAddress(display)}); err != nil {
 			return operation.Result{}, err
 		}
 		return result, operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, "verify_email")
@@ -177,6 +182,11 @@ func (p *Service) SetEmail(ctx context.Context, a session.Actor, key string, in 
 			if err := p.enqueueMail(ctx, tx, op, a.ID, state.emailVersion+1, "address_changed", old, uuid.Nil, ""); err != nil {
 				return operation.Result{}, err
 			}
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID}
+		if err := log.Record(ctx, tx, a.ID, memberactivity.Change{Category: "credential", Action: "set_email", Result: "changed",
+			Before: maskAddress(old), After: maskAddress(display)}); err != nil {
+			return operation.Result{}, err
 		}
 		return operation.Result{ID: a.ID, State: "completed"}, operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, "set_email")
 	})

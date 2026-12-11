@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/dbx"
 )
 
 type Organization struct {
@@ -127,10 +129,26 @@ func AddDuty(ctx context.Context, tx *sql.Tx, account, org uuid.UUID) error {
 	return err
 }
 
-func AddMember(ctx context.Context, tx *sql.Tx, account, org uuid.UUID) (uuid.UUID, error) {
+type MembershipChange struct {
+	Actor, Operation uuid.UUID
+	Source, Reason   string
+	At               time.Time
+}
+
+func AddMember(ctx context.Context, tx *sql.Tx, account, org uuid.UUID, change MembershipChange) (uuid.UUID, error) {
 	id := uuid.New()
-	_, err := tx.ExecContext(ctx, "INSERT INTO membership (id,account_id,org_id,started_at) VALUES (?,?,?,UTC_TIMESTAMP(6))", id[:], account[:], org[:])
-	return id, err
+	if _, err := tx.ExecContext(ctx, "INSERT INTO membership (id,account_id,org_id,started_at) VALUES (?,?,?,?)", id[:], account[:], org[:], change.At); err != nil {
+		return id, err
+	}
+	return id, RecordMembership(ctx, tx, id, change)
+}
+
+func RecordMembership(ctx context.Context, tx *sql.Tx, id uuid.UUID, change MembershipChange) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO membership_revision (membership_id,version,valid_from,valid_until,recorded_at,actor_id,operation_id,source,reason)
+		SELECT m.id,COALESCE((SELECT MAX(v.version) FROM membership_revision v WHERE v.membership_id=m.id),0)+1,
+			m.started_at,m.ended_at,UTC_TIMESTAMP(6),?,?,?,? FROM membership m WHERE m.id=?`,
+		dbx.NullableID(change.Actor), dbx.NullableID(change.Operation), change.Source, change.Reason, id[:])
+	return err
 }
 
 func EffectiveAdmins(ctx context.Context, tx *sql.Tx, org, except uuid.UUID) (int, error) {
@@ -160,11 +178,24 @@ func Membership(ctx context.Context, tx *sql.Tx, id uuid.UUID) (account, org uui
 	return
 }
 
-func EndMembership(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
-	if _, err := tx.ExecContext(ctx, "UPDATE membership SET ended_at=UTC_TIMESTAMP(6) WHERE id=? AND live_slot=1", id[:]); err != nil {
+func EndPosition(ctx context.Context, tx *sql.Tx, id uuid.UUID, change MembershipChange) error {
+	_, err := tx.ExecContext(ctx, `UPDATE position_assignment SET valid_until=?,end_recorded_at=UTC_TIMESTAMP(6),
+		end_actor_id=?,end_operation_id=?,end_source=?,end_reason=?,version=version+1 WHERE membership_id=? AND live_slot=1`,
+		change.At, change.Actor[:], change.Operation[:], change.Source, change.Reason, id[:])
+	return err
+}
+
+func EndMembership(ctx context.Context, tx *sql.Tx, id uuid.UUID, change MembershipChange) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE membership SET ended_at=?,position_version=position_version+1 WHERE id=? AND live_slot=1", change.At, id[:]); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE grant_source SET ended_at=UTC_TIMESTAMP(6) WHERE membership_id=? AND ended_at IS NULL", id[:])
+	if err := RecordMembership(ctx, tx, id, change); err != nil {
+		return err
+	}
+	if err := EndPosition(ctx, tx, id, change); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE grant_source SET ended_at=? WHERE membership_id=? AND ended_at IS NULL", change.At, id[:])
 	return err
 }
 

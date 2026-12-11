@@ -1,3 +1,4 @@
+import { useAccountTime } from '../../time/useAccountTime';
 import { useState, type ReactElement } from 'react';
 import AddRounded from '@mui/icons-material/AddRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
@@ -38,6 +39,7 @@ const getRowId = (row: Approval) => row.id + ':' + row.side;
 type Decision = 'approve' | 'reject' | 'accept' | 'withdraw';
 
 export default function Approvals() {
+  const { format } = useAccountTime();
   const { t } = useTranslation(['management', 'common', 'navigation']);
   const label = useDomainLabel();
   const { me, reload: reloadSession } = useSession();
@@ -116,12 +118,12 @@ export default function Approvals() {
             {personal && row.steps && <Section title={t('workspace.decisionProgress')}>
               <List dense disablePadding>
                 {row.candidate_accepted_at && <ListItem disableGutters>
-                  <ListItemText primary={t('workspace.accepted')} secondary={new Date(row.candidate_accepted_at).toLocaleString()} />
+                  <ListItemText primary={t('workspace.accepted')} secondary={format(row.candidate_accepted_at)} />
                 </ListItem>}
                 {row.steps.map((step) => (
                   <ListItem key={step.side} disableGutters divider sx={{ gap: 1, flexWrap: 'wrap' }}>
                     <ListItemText primary={[label(step.side), step.organization].filter(Boolean).join(' · ')}
-                      secondary={step.decided_at && new Date(step.decided_at).toLocaleString()} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
+                      secondary={step.decided_at && format(step.decided_at)} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
                     {step.decision ? <StatusChip state={step.decision === 'approve' ? 'approved' : 'rejected'} label={label(step.decision)} />
                       : <StatusChip state={row.state === 'pending' ? 'pending' : 'ended'}
                         label={t(row.state === 'pending' ? 'workspace.pendingDecision' : 'workspace.unhandledDecision')} />}

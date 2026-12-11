@@ -3,48 +3,59 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
 )
 
 type Message struct {
-	ID           uuid.UUID  `json:"id"`
-	Request      uuid.UUID  `json:"request_id"`
-	Kind         string     `json:"kind"`
-	RequestKind  string     `json:"request_kind"`
-	Organization string     `json:"organization"`
-	Side         string     `json:"side,omitempty"`
-	StepOrg      uuid.UUID  `json:"step_org_id"`
-	ResultState  string     `json:"result_state,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	ReadAt       *time.Time `json:"read_at,omitempty"`
+	ID           uuid.UUID               `json:"id"`
+	Request      uuid.UUID               `json:"request_id"`
+	Kind         string                  `json:"kind"`
+	RequestKind  string                  `json:"request_kind"`
+	Organization string                  `json:"organization"`
+	Side         string                  `json:"side,omitempty"`
+	StepOrg      uuid.UUID               `json:"step_org_id"`
+	ResultState  string                  `json:"result_state,omitempty"`
+	CreatedAt    time.Time               `json:"created_at"`
+	ReadAt       *time.Time              `json:"read_at,omitempty"`
+	Activity     *uuid.UUID              `json:"activity_id,omitempty"`
+	Changes      []memberactivity.Change `json:"changes,omitempty"`
 }
 
-const messageFields = `SELECT m.id,e.request_id,e.kind,r.kind,COALESCE(o.name,''),e.side,s.org_id,
-	COALESCE(e.result_state,''),m.created_at,m.read_at `
+const messageFields = `SELECT m.id,e.request_id,COALESCE(e.kind,'member_change'),COALESCE(r.kind,''),COALESCE(o.name,''),COALESCE(e.side,''),s.org_id,
+	COALESCE(e.result_state,''),m.created_at,m.read_at,ma.id,ma.changes `
 
 // All message entry points use the same live visibility predicate.
 const messageScope = `FROM platform_message m
-	JOIN platform_notification_event e ON e.id=m.event_id JOIN approval_request r ON r.id=e.request_id
+	LEFT JOIN platform_notification_event e ON e.id=m.event_id LEFT JOIN approval_request r ON r.id=e.request_id
+	LEFT JOIN member_activity ma ON ma.id=COALESCE(m.member_activity_id,(SELECT x.id FROM member_activity x
+		WHERE e.kind='result' AND x.operation_id=e.operation_id AND x.recipient_id=m.recipient_id))
+		AND ma.recipient_id=m.recipient_id AND ma.retain_until>UTC_TIMESTAMP(6)
 	LEFT JOIN organization o ON o.id=r.target_org_id
 	LEFT JOIN approval_step s ON s.request_id=e.request_id AND s.side=e.side
-	WHERE m.recipient_id=? AND (
+	WHERE m.recipient_id=? AND ((m.member_activity_id IS NOT NULL AND ma.id IS NOT NULL) OR (NOT ? AND (
 		(e.kind='invitation' AND r.subject_id=m.recipient_id)
 		OR (e.kind='result' AND (r.subject_id=m.recipient_id OR r.initiator_id=m.recipient_id))
 		OR (e.kind='approval' AND (
 			(e.side='system' AND ?)
 			OR (e.side<>'system' AND EXISTS(SELECT 1 FROM admin_duty d JOIN organization branch ON branch.id=d.org_id
-				WHERE d.account_id=m.recipient_id AND d.org_id=s.org_id AND d.live_slot=1 AND branch.state='active')))))`
+				WHERE d.account_id=m.recipient_id AND d.org_id=s.org_id AND d.live_slot=1 AND branch.state='active')))))))`
 
 func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
+	var changes []byte
 	err := row.Scan(&m.ID, &m.Request, &m.Kind, &m.RequestKind, &m.Organization, &m.Side, &m.StepOrg,
-		&m.ResultState, &m.CreatedAt, &m.ReadAt)
+		&m.ResultState, &m.CreatedAt, &m.ReadAt, &m.Activity, &changes)
+	if err == nil && m.Activity != nil {
+		err = json.Unmarshal(changes, &m.Changes)
+	}
 	return m, operation.DomainError(err)
 }
 
@@ -65,7 +76,7 @@ func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, 
 	}
 	rows, err := tx.QueryContext(ctx, messageFields+messageScope+` AND (NOT ? OR m.read_at IS NULL)
 		AND (? OR m.created_at<? OR (m.created_at=? AND m.id>?))
-		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], a.System, unread, cursor == "", anchor.At, anchor.At, anchor.After[:], pageSize+1)
+		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], a.CrossBase, a.System, unread, cursor == "", anchor.At, anchor.At, anchor.After[:], pageSize+1)
 	if err != nil {
 		return page, err
 	}
@@ -104,7 +115,7 @@ func (p *Service) UnreadMessages(ctx context.Context, a session.Actor) (uint64, 
 		return 0, err
 	}
 	var total uint64
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) "+messageScope+" AND m.read_at IS NULL", a.ID[:], a.System).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) "+messageScope+" AND m.read_at IS NULL", a.ID[:], a.CrossBase, a.System).Scan(&total); err != nil {
 		return 0, err
 	}
 	return total, tx.Commit()
@@ -120,7 +131,7 @@ func (p *Service) Message(ctx context.Context, a session.Actor, id uuid.UUID, ma
 		return Message{}, err
 	}
 	read := func(tx *sql.Tx) (Message, error) {
-		return scanMessage(tx.QueryRowContext(ctx, messageFields+messageScope+" AND m.id=?", a.ID[:], a.System, id[:]))
+		return scanMessage(tx.QueryRowContext(ctx, messageFields+messageScope+" AND m.id=?", a.ID[:], a.CrossBase, a.System, id[:]))
 	}
 	m, err := read(tx)
 	if err != nil {

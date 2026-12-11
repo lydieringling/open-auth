@@ -8,9 +8,10 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import type { Theme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { get } from '../../api/client';
+import { ApiError, get } from '../../api/client';
 import { EMPTY_ID, type DirectoryNode } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
+import CursorControls from '../../components/common/CursorControls';
 import OrganizationChildren from '../../components/common/OrganizationChildren';
 import OrganizationTree from '../../components/common/OrganizationTree';
 import PageContainer from '../../components/common/PageContainer';
@@ -18,6 +19,7 @@ import { RecordMissing } from '../../components/common/RecordPage';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import { useResource } from '../../hooks/useResource';
+import { useCursorPage } from '../../hooks/useCursorPage';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useSession } from '../../router/session';
 import { OrganizationRoster } from './Account';
@@ -111,12 +113,15 @@ export default function OrganizationBrowser() {
                       <Typography variant="body2">{label(node.kind)}</Typography>
                       {direct && <Typography variant="caption" color="primary.main">{t('account.relations.member')}</Typography>}
                       {duties.has(selected) && <Typography variant="caption" color="text.secondary">{t('workspace.dutySummary')}</Typography>}
+                      {!direct && node.roster_open && <Button component={Link} to={treePath + '/' + selected + '/members'}>
+                        {t('organizationSource.openList')}
+                      </Button>}
                     </Stack>
                   </Stack>
                 </Section>}
                 {direct ? <Section title={t('account.roster.title', { organization: node.name })}>
                   <OrganizationRoster key={selected + ':' + revision} organization={selected} />
-                </Section> : rosterOnly && <Alert severity="warning">{t('errors:codes.ACCESS_DENIED')}</Alert>}
+                </Section> : rosterOnly && <OpenRoster key={selected + ':' + revision} id={selected} name={node.name} />}
                 {!rosterOnly && node.has_children && <OrganizationChildren key={selected + ':' + revision} parent={selected} href={(id) => treePath + '/' + id} />}
               </>;
             }}</Resource>
@@ -125,4 +130,28 @@ export default function OrganizationBrowser() {
       )}
     </PageContainer>
   );
+}
+
+function OpenRoster({ id, name }: { id: string; name: string }) {
+  const { t } = useTranslation(['management', 'errors']);
+  const query = useCursorPage<{ display_name: string }>('/management/directory/' + id + '/open-members');
+  const { reload } = query;
+  useEffect(() => {
+    window.addEventListener('focus', reload);
+    return () => window.removeEventListener('focus', reload);
+  }, [reload]);
+  const status = query.error instanceof ApiError ? query.error.status : undefined;
+  return <Section title={t('account.roster.title', { organization: name })}>
+    {status === 403 ? <Alert severity="info">{t('organizationSource.listLimited')}</Alert>
+      : status === 400 && query.first ? (
+        <Alert severity="warning" action={<Button color="inherit" size="small" onClick={query.first}>
+          {t('organizationSource.rosterFirstPage')}
+        </Button>}>{t('organizationSource.rosterCursorExpired')}</Alert>
+      ) : <Resource query={query} loadingShape="fields">{(page) => <>
+          {page.data.length ? <Stack component="ul" spacing={0.75} sx={{ m: 0, pl: 3 }}>
+            {page.data.map((member, index) => <Typography component="li" key={index}>{member.display_name}</Typography>)}
+          </Stack> : <Alert severity="info">{t('account.roster.empty')}</Alert>}
+          <CursorControls {...query} />
+        </>}</Resource>}
+  </Section>;
 }

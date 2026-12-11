@@ -20,12 +20,14 @@
 | POST /v2/application/admissions | 当前应用凭证，必填 `Idempotency-Key`，JSON `access_token` 和可选 `ttl_seconds` | issuer、sub、registration_id、stream_epoch、admitted_seq、admission_ref、confirmed_at、expires_at |
 | POST /v2/application/admissions/renew | 当前应用凭证，JSON `admission_ref` 传未过期原引用 | 当前资格允许时的新判定、引用及截止 |
 | GET /v2/application/status | 当前应用凭证 | 连接、实例和交付进度 |
-| GET /v2/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限和获准的展示字段 |
+| GET /v2/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限和获准的展示字段。当前仍可用的主体可另行授权 `time_zone` |
 | GET /v2/application/branding | 当前应用凭证 | 本登记展示名称、是否有 Logo 及 branding_version |
 | PUT /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key、图片 | 替换本登记的 Logo，返回新版本 |
 | DELETE /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key | 清除本登记的 Logo |
 
 业务用户通过 issuer 与 sub 的组合建立稳定映射。共享业务会话需保留原准入水位和绝对期限，并处理连续撤销事件与对账。即时撤销作用于早于撤销水位的会话。断开平台时暂停新登录和续期，既有会话使用原截止且继续执行已知撤销。明确拒绝应用凭证时拒绝该凭证下的受保护访问。
+
+`time_zone` 是可选 IANA 时区，账户默认值为 `Etc/GMT-8`。该字段仅在本登记仍有授权、客户端有效且主体仍具准入资格时返回。偏好变化可通过下次查询获得。时间点继续使用 UTC 的 RFC 3339 格式交换。
 
 首次准入要求一个 `Idempotency-Key`，由 8 至 128 个 ASCII 字母、数字、点、下划线或短横线组成。缺少或无效时返回 `400 INVALID_REQUEST`。重试仍验证凭证、用户证明和当前资格，同登记同键同输入复用原准入引用及截止。当前资格允许时，同键更改输入返回 `409 IDEMPOTENCY_CONFLICT`。显示名按当前字段授权返回。
 
@@ -48,15 +50,18 @@ HTTP 401 中只有 `APP_CREDENTIAL_INVALID` 要求对应凭证的实例立即停
 
 ## 应用组织目录
 
-登记时显式选择 `administrative` 或 `production`。目录按登记单独授权。使用当前平台应用凭证读取 `GET /v2/application/directory/status`，确认 `preset`、`permission`、授权版本和目录代次。目录读取和确认按当前登记、权限、组织根及恢复代次校验。
+登记显式配置 `mapping_mode` 为 `complete` 或 `partial`。目录读取按登记单独授权，默认 `none`。使用当前应用凭证读取 `GET /v2/application/directory/status`，核对 `mapping_mode`、`permission`、`local_accounts`、`scope_version` 和目录代次。配置发生变化时，使用新版本判断写入和重建。
 
 | 能力 | 请求与结果 |
 | --- | --- |
-| 生产类精确核验 | `POST /v2/application/directory/lookup` 提交已知 `iss` 与 `sub`，返回该主体、状态与冻结标记。范围外或无记录返回 404。 |
-| 行政类快照 | `POST /v2/application/directory/snapshots` 提交当前 `epoch`。使用返回的代次及零基页号调用 `/snapshots/page`。全部页通过校验并持久安装后调用 `/snapshots/ack`。 |
-| 行政类增量 | `POST /v2/application/directory/events/pull` 提交已确认快照的 `epoch`，返回可见的连续变更组。持久应用后把批次 `receipt` 和 `epoch` 提交给 `/events/ack`。 |
+| 精确核验 | 获 `lookup` 权限后，`POST /v2/application/directory/lookup` 提交已知 `iss` 与 `sub`。返回稳定 `person_id`、主体、状态与冻结标记，获职位授权时还返回范围内的有效直属关系及标签。范围外或无记录返回 404。 |
+| 镜像快照 | 获 `mirror` 权限后，`POST /v2/application/directory/snapshots` 提交当前 `epoch`。使用返回的代次及零基页号调用 `/snapshots/page`。全部页通过校验并持久安装后调用 `/snapshots/ack`。 |
+| 镜像增量 | `POST /v2/application/directory/events/pull` 提交已确认快照的 `epoch`，返回可见的连续变更组。持久应用后把批次 `receipt` 和 `epoch` 提交给 `/events/ack`。 |
+| 映射清点确认 | `POST /v2/application/directory/mapping-review` 提交当前 `scope_version` 和 `prepared: true`，表示受影响的写入已暂停、在途事务已完成、所有在用业务人员的映射已复核并持久化结果。取消切换时须提交 `prepared: false` 后才能恢复部分模式写入。 |
 
-行政快照中组织包含可见父节点，授权边界的父 ID 为 null。人员以 `iss` 与 `sub` 标识，含显示名、状态与冻结标记。镜像关系由有效直属关系和明确获准的职责组成。变更组中组织按 ID 更新，人员及其获准关系整组替换。`person: null` 清除该稳定身份的活动镜像。应用历史使用原来的本地人员键。快照有效期 30 分钟，每页最多 100 条。来源日志保留 7 天，增量每次最多 25 组，非空批次的签封回执有效期 15 分钟。
+快照中组织包含可见父节点，授权边界的父 ID 为 null。人员使用稳定 `person_id` 关联业务人员，使用 `iss + sub` 关联登录。镜像包含有效直属关系和获准的职责，关系附业务生效时刻 `valid_from`。获授权时，关系携带 `position`，含词条 `code`、`name`、赋值 `valid_from` 和字典 `version`。缺少 `position` 表示调用方可见的投影没有标签。变更组按组织 ID 更新，人员及其获准关系整组替换。`person: null` 清除该身份的活动镜像。历史业务记录保留所用人员键、关系和版本。快照有效期 30 分钟，每页最多 100 条。来源日志保留 7 天，增量每次最多 25 组，非空批次回执有效期 15 分钟。
+
+获准入职日期后，镜像人员和精确核验响应包含 `hire_date`。取值为 `YYYY-MM-DD` 或 `null`，沿用平台保存的日历日期。无入职日期字段授权时响应省略该键。字段撤权触发新代次，重建时清除旧投影。涉及业务计算的记录可随 `person_id` 存档实际使用的日期和规则版本。
 
 有效凭证可读取暂停状态。暂停期间数据读取及确认返回 `403 ACCESS_DENIED`。收到 `401 APP_CREDENTIAL_INVALID` 的实例停止凭该值访问，持当前凭证的实例可继续使用共享进度。以有效凭证确认授权已撤销后清理活动投影和快照暂存页。
 

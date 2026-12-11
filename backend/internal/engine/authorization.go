@@ -302,7 +302,14 @@ func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string
 		}
 	}
 	if launch.Reference != "" {
-		if err := s.consumeLaunch(ctx, tx, launch, state, c.registration, now); err != nil {
+		version, allowed, err := s.authority.ApplicationLaunchPolicy(ctx, tx, account, c.registration)
+		if err != nil {
+			return AuthorizationResult{}, err
+		}
+		if !allowed {
+			return AuthorizationResult{}, ErrGrant
+		}
+		if err := s.consumeLaunch(ctx, tx, launch, state, c.registration, version, now); err != nil {
 			return AuthorizationResult{}, err
 		}
 	}

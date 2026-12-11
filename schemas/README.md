@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 10。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按数据库归档约定维护。 [归档约定](archive/README.md)
+MySQL 基线版本 12。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -24,6 +24,8 @@ MySQL 基线版本 10。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql
 | [018](mysql/018_application_launch.sql) | A 启动地址、E 快登绑定与核销 | `app_registration.launch_uri`、`oidc_launch_context` |
 | [019](mysql/019_login_identifiers.sql) | A 登录名和别名共享命名空间 | `login_identifier`、登录名维护触发器 |
 | [020](mysql/020_application_directory.sql) | A 登记目录授权、事务日志与进度 | `app_directory`、`directory_clock`、`directory_outbox`、`app_directory_snapshot`、`app_directory_page` |
+| [021](mysql/021_organization_source.sql) | A 名册、职能、可见性、映射模式和时区 | `membership_revision`、`position_entry`、`position_assignment` 及账号、组织、登记、快登和目录扩展 |
+| [022](mysql/022_member_information.sql) | A 入职日期与成员知情 | `member_activity`，以及 `account`、`app_directory`、`platform_message`、`platform_notification_event`、`credential_action` 扩展 |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 | [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
 
@@ -47,20 +49,35 @@ MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版�
 6. 对版本 7 执行 [018 应用启动迁移](mysql/018_application_launch.sql)，核对版本为 8。既有登记的启动地址初始为空，原回调地址及登记版本保留。
 7. 版本 8 执行 [019](mysql/019_login_identifiers.sql)，核对版本 9 及稳定登录名全部登记，初始别名为空。迁移身份需要创建触发器权限。
 8. 版本 9 执行 [020](mysql/020_application_directory.sql)，核对版本 10 及既有登记默认预设 `legacy`。逐项核对原主体、应用绑定和 v1 交付水位。
-9. 按 MongoDB 初始化流程核对头像存储配对，再启动配套后端。DDL 中断时按实际完成的表、触发器、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md) · [接入协议](../backend/internal/gateway/internal/public/integration/protocol.md)
+9. 对版本 10 完成登记预检，执行 [021](mysql/021_organization_source.sql)，核对版本 11 和原配对数据。空库及已有账户的时区默认为 `Etc/GMT-8`，原直属关系以迁移录入时刻和原业务有效期登记首版。首次开放名单和职位字段须显式授权。
+10. 对版本 11 执行 [022](mysql/022_member_information.sql)，核对版本 12、入职日期和历史本人审计。新字段授权默认关闭。
+11. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+
+### P-08 配套发布与回退
+
+1. 停止平台及业务库写入和投递。保留基线 11 网关、完整静态目录、临时应用及消费者、原 issuer 和配置引用。备份 MySQL、配对头像库和具备目录投影的业务库，并记录安全流、目录水位及邮件和消息投递状态。
+2. 使用单个 MySQL 会话运行 022，首次 SQL 错误即退出。可从中断处重跑 022，DDL 守卫检查已落地结构，回填事务随基线标记一起提交。已有 P-07 业务目录先执行 [P-08 目录升级](../backend/appdirectory/upgrade-p08.sql)。启动基线 12 成套构建后核对会话、邮件续跑和目录授权，显式授予字段后按新代次重建投影。
+3. 回退时隔离流量并停止新进程，从备份在独立库还原基线 11 平台、业务库和头像配对，推进恢复代次。按现有外部台账补放恢复点之后的安全操作，核对原 issuer、旧会话拒绝、稳定人员键和消费者水位后再开放。恢复点之后的 P-08 日期与审计事实可导出给有权方核对并在前向恢复后补齐。
+4. 同版恢复使用所选恢复点记录的操作回执、个人事件完成标记、已读消息和邮件状态。备份内 `sent` 邮件不会重新入队。SMTP 受理与数据库标记之间若发生停机，或选择了早于受理的恢复点，须对照 SMTP 台账核实待发件再恢复邮件工作器。 [隔离验收](../deploy/testing.md#p-08-验收)
+
+### P-07 配套发布与回退
+
+1. 使用基线 10 原版 `check-application-cutover` 核对非终态登记，完成旧登记配置或注销。停写并停旧网关、试点与目录消费。保留旧二进制、完整静态目录、配置、平台及头像配对备份和业务库备份。登记平台与业务库的安全事件水位。
+2. 用同一 MySQL 客户端会话执行 021，执行工具须在首次 SQL 错误时停止。021 在更改表前阻断非终态未分类登记，迁入 `administrative → complete`、`production → partial`。原组织根、凭证和稳定业务映射保留。现有镜像更换代次。依次执行独立业务库迁移并启动配套网关、前端及临时应用。确认新基线预检、平台会话、各模式及安全撤销。
+3. 回退时隔离入口和业务任务并停止新构建，在独立库还原基线 10 平台、头像和业务库备份，使用原 issuer 启动旧成套构建。推进外部恢复代次，重放备份后的冻结、注销和凭证轮换。核对旧凭证及会话拒绝、稳定业务 ID 和恢复后确认水位后再开放访问。 [隔离验收](../deploy/testing.md#p-07-验收)
 
 ### P-06 配套发布与回退
 
-1. v2 沿用基线 10。基线 8 先执行 019 和 020，按原升级流程确认主体、账号绑定、事件水位及头像配对，再使用基线 10 的 v1 构建处置既有登记。空库直接执行当前迁移清单。
+1. P-06 的 v2 构建使用基线 10。复演时使用对应源码的基线 10 清单初始化空库。已有基线 8 先执行 019 和 020，按原升级流程确认主体、账号绑定、事件水位及头像配对，再使用基线 10 的 v1 构建处置既有登记。
 2. 使用候选二进制运行 `open-auth check-application-cutover -config <path>`。命令只读取目标 MySQL，返回登记 ID、应用键、状态、预设、已记录实例数、最近心跳与 `blocks_cutover`。发现未分类的非终态登记时退出码为 1。核对历史心跳，并与部署方确认实际客户端及维护窗口。用 v1 控制台逐项配置留用登记的明确预设，按需批准目录及本地策略，或按原流程注销登记。已注销的 `legacy` 标记保留用于审计。
 3. 发布窗口停止旧试点和入口，保留基线 10 的旧网关、前端、试点二进制与配置，以及平台、头像和业务库配对备份及部署密钥引用。用候选构建再次预检，确认退出码为 0。按新路径发布 v2 构建并启动网关。为留用试点重发应用凭证，以 v2 完成登录、快登、准入、续期及同步验证后开放流量。 [入口路径与代理](../.docs/S-08-工程布局与部署单元.md#5-发布观测与恢复)
 4. 回退时隔离入口和任务，停止新试点并使在途快登失效。在独立库恢复原备份与头像配对，用原 issuer 和对应基线 10 的 v1 网关、前端、试点核对主体、待发记录和确认位置。已接流量时先推进外部恢复代次，按台账重放备份后的冻结、注销及凭证重发。核对旧凭证、旧会话及历史业务权限，安全消费者完成补偿后再开放入口。切回 v2 时按恢复代次及现行授权重新核对目录。 [全局恢复策略](../.docs/S-08-工程布局与部署单元.md#5-发布观测与恢复) · [隔离验收](../deploy/testing.md#p-06-验收)
 
 ### 业务库中的目录消费者基线
 
-平台使用 MySQL 基线 10。目录消费者的快照暂存表 `open_auth_directory_snapshot_stage` 安装在独立应用数据库，主键由登记、快照代次和页号组成。新业务库执行完整的目录及安全事件 Inbox DDL。
+新业务库按 [目录 DDL](../backend/appdirectory/schema.sql) 及 [安全 Inbox DDL](../backend/appinbox/schema.sql) 安装。临时应用另执行 [试点 DDL](../backend/internal/directorypilot/schema.sql)。现有 P-06 业务库备份后执行 [P-07 目录升级](../backend/appdirectory/upgrade-p07.sql)，临时应用另执行 [P-07 试点升级](../backend/internal/directorypilot/upgrade-p07.sql)。已有 P-07 业务目录执行 [P-08 目录升级](../backend/appdirectory/upgrade-p08.sql)。
 
-已有目录业务库先停消费者并备份，再重新执行 [目录消费者 DDL](../backend/appdirectory/schema.sql)。该脚本可重复执行并补建暂存表。核对新增表和原活动投影、Inbox 及确认位置后，启动配套消费者。部署仍使用同一登记和业务库时，从原位置续传。 [消费者与试点](../backend/appdirectory/README.md)
+新版消费者读取当前授权并重新安装镜像。原人员与业务记录的稳定键保留，已通过现行来源核验的记录补齐人员键。安全事件可沿用原 Inbox 水位。 [消费者与试点](../backend/appdirectory/README.md)
 
 ### P-05 配套发布与回退
 

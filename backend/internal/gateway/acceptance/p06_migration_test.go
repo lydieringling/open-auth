@@ -122,6 +122,19 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 
 	applyMigration(t, db, p06AliasMigration)
 	applyMigration(t, db, p06DirectoryMigration)
+	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 10 ||
+		count(t, db, "SELECT COUNT(*) FROM app_directory WHERE registration_id=? AND preset='legacy' AND permission='none' AND NOT ready", reg[:]) != 1 {
+		t.Fatal("baseline 10 did not preserve an unclassified registration with no directory access")
+	}
+	t.Run("baseline 10 inventory flags the imported registration", func(t *testing.T) {
+		release := p06Release(t, "P06_V2_RELEASE")
+		inventory := p06Preflight(t, release, db, 1)
+		if len(inventory) != 1 || inventory[reg].Preset != "legacy" || !inventory[reg].BlocksCutover {
+			t.Fatalf("baseline 8 migration did not report the imported legacy registration: %+v", inventory)
+		}
+	})
+	sqlExec(t, db, "UPDATE app_directory SET preset='production' WHERE registration_id=?", reg[:])
+	applyMigration(t, db, p07Migration)
 	s.rebuild(t)
 	if err := s.platform.Sessions.Initialize(t.Context(), 1, "baseline-eight-admin", "", adminPassword); err != nil {
 		t.Fatal(err)
@@ -131,7 +144,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 	if err != nil || after.ID != before.ID || current.Session != before.Session || after.Alias != "" {
 		t.Fatal("upgrade changed the administrator, session or initial alias")
 	}
-	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 10 ||
+	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 11 ||
 		count(t, db, "SELECT COUNT(*) FROM login_identifier WHERE binding='login'") != 2 ||
 		count(t, db, "SELECT COUNT(*) FROM app_subject WHERE registration_id=? AND account_id=?", reg[:], person[:]) != 1 ||
 		count(t, db, "SELECT COUNT(*) FROM admission WHERE id=? AND registration_id=?", reference[:], reg[:]) != 1 {
@@ -142,29 +155,13 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 	if status.Acked != 1 || status.Committed != 2 || status.Epoch != epoch || status.Version != 1 {
 		t.Fatal("application delivery state changed during the upgrade")
 	}
-	if count(t, db, "SELECT COUNT(*) FROM app_directory WHERE registration_id=? AND preset='legacy' AND permission='none' AND NOT ready", reg[:]) != 1 {
+	if count(t, db, "SELECT COUNT(*) FROM app_directory WHERE registration_id=? AND mapping_mode='partial' AND permission='none' AND NOT ready", reg[:]) != 1 {
 		t.Fatal("upgrade enabled an existing application directory without approval")
 	}
-	t.Run("A16 migrated registration is checked before enabling v2", func(t *testing.T) {
-		release := p06Release(t, "P06_V2_RELEASE")
-		inventory := p06Preflight(t, release, db, 1)
-		if len(inventory) != 1 || inventory[reg].Preset != "legacy" || !inventory[reg].BlocksCutover {
-			t.Fatalf("baseline 8 migration did not report the imported legacy registration: %+v", inventory)
-		}
-		p06Configure(t, m3Fixture{s: s}, admin, reg, "7", "production", "none", "disabled", false, nil, 200)
-		if updated := p06Preflight(t, release, db, 0)[reg]; updated.Preset != "production" || updated.BlocksCutover {
-			t.Fatalf("classifying the imported application did not pass preflight: %+v", updated)
-		}
-		var after application.ConnectionStatus
-		appCall(t, s, app.AppCredential, "GET", "/status", nil, &after, 200)
-		if after.Progress != status.Progress {
-			t.Fatal("classifying the imported application changed its security event progress")
-		}
-	})
 	if who := p06Me(t, s, user); who.ID != person || who.Email != "baseline-eight@example.test" || who.Alias != "" {
 		t.Fatal("existing account and verified address were not preserved")
 	}
-	t.Logf("A11 baseline 8 to 10 retained subject and original application stream %s with ACK 1 and queued seq 2", epoch)
+	t.Logf("Baseline 8 through 11 retained subject and application stream %s with ACK 1 and queued seq 2", epoch)
 }
 
 func provisionBaselineEight(t *testing.T, s *testServer, reg, person uuid.UUID, key, clientSecret string, savePassword func(*sql.Tx) error) {

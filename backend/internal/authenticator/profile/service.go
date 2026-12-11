@@ -14,6 +14,7 @@ import (
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/directory"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -34,6 +35,8 @@ func New(db *sql.DB, avatars *Avatars, ops *operation.Store) *Service {
 type View struct {
 	Display   string  `json:"display_name"`
 	Phone     *string `json:"phone"`
+	TimeZone  string  `json:"time_zone"`
+	HireDate  *string `json:"hire_date"`
 	HasAvatar bool    `json:"has_avatar"`
 	Version   uint64  `json:"version,string"`
 }
@@ -48,8 +51,9 @@ func (p *Service) Read(ctx context.Context, a session.Actor) (View, error) {
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return out, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT a.display_name,a.phone,a.version,v.blob_id IS NOT NULL
-		FROM account a LEFT JOIN avatar v ON v.account_id=a.id WHERE a.id=?`, a.ID[:]).Scan(&out.Display, &out.Phone, &out.Version, &out.HasAvatar)
+	err = tx.QueryRowContext(ctx, `SELECT a.display_name,a.phone,a.time_zone,CAST(a.hire_date AS CHAR),a.version,v.blob_id IS NOT NULL
+		FROM account a LEFT JOIN avatar v ON v.account_id=a.id WHERE a.id=?`, a.ID[:]).
+		Scan(&out.Display, &out.Phone, &out.TimeZone, &out.HireDate, &out.Version, &out.HasAvatar)
 	if err != nil {
 		return out, err
 	}
@@ -66,7 +70,7 @@ type DisplayPatch struct {
 
 func (p *Service) Name(ctx context.Context, a session.Actor, key string, in DisplayPatch) (operation.Result, error) {
 	in.Display = strings.TrimSpace(in.Display)
-	return p.update(ctx, a, key, "profile_display_name", in, in.Version, &in.Display, nil, false)
+	return p.update(ctx, a, key, "profile_display_name", in, in.Version, profileFields{display: &in.Display})
 }
 
 type ManagedDisplayPatch struct {
@@ -105,7 +109,8 @@ func (p *Service) ManagedName(ctx context.Context, a session.Actor, id uuid.UUID
 		}
 		return nil
 	}, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-		if err := updateFields(ctx, tx, op, id, in.Version, &in.Display, nil, false); err != nil {
+		log := memberactivity.Log{Operation: op, Actor: a.ID}
+		if err := updateFields(ctx, tx, log, id, in.Version, profileFields{display: &in.Display}); err != nil {
 			return operation.Result{}, err
 		}
 		return result(id, in.Version+1), operation.Audit(ctx, tx, a.ID, uuid.Nil, id, uuid.Nil, op, action, in.Reason)
@@ -119,14 +124,28 @@ type PhonePatch struct {
 
 func (p *Service) Phone(ctx context.Context, a session.Actor, key string, in PhonePatch) (operation.Result, error) {
 	in.Phone = cleanPhone(in.Phone)
-	return p.update(ctx, a, key, "profile_phone", in, in.Version, nil, in.Phone, true)
+	return p.update(ctx, a, key, "profile_phone", in, in.Version, profileFields{phone: in.Phone, changePhone: true})
 }
 
-func (p *Service) Legacy(ctx context.Context, a session.Actor, key, display, phone string, version uint64) (operation.Result, error) {
-	return p.update(ctx, a, key, "update_profile", struct {
-		Display, Phone string
-		Version        uint64
-	}{display, phone, version}, version, &display, cleanPhone(&phone), true)
+type DetailsPatch struct {
+	Display  string  `json:"display_name"`
+	Phone    string  `json:"phone"`
+	TimeZone *string `json:"time_zone"`
+	Version  uint64  `json:"expected_version,string"`
+}
+
+func (p *Service) UpdateDetails(ctx context.Context, a session.Actor, key string, in DetailsPatch) (operation.Result, error) {
+	in.Display, in.Phone = strings.TrimSpace(in.Display), strings.TrimSpace(in.Phone)
+	var input any = in
+	if in.TimeZone == nil {
+		// Retain the original input fingerprint for existing profile receipts.
+		input = struct {
+			Display, Phone string
+			Version        uint64
+		}{in.Display, in.Phone, in.Version}
+	}
+	fields := profileFields{display: &in.Display, phone: cleanPhone(&in.Phone), timeZone: in.TimeZone, changePhone: true}
+	return p.update(ctx, a, key, "update_profile", input, in.Version, fields)
 }
 
 func cleanPhone(raw *string) *string {
@@ -144,35 +163,65 @@ func validDisplayName(name string) bool {
 	return name != "" && utf8.RuneCountInString(name) <= 160
 }
 
-func (p *Service) update(ctx context.Context, a session.Actor, key, action string, input any, version uint64, name, phone *string, changePhone bool) (operation.Result, error) {
-	if version == 0 || name != nil && !validDisplayName(*name) ||
-		phone != nil && utf8.RuneCountInString(*phone) > 32 {
+type profileFields struct {
+	display, phone, timeZone *string
+	changePhone              bool
+}
+
+func (p *Service) update(ctx context.Context, a session.Actor, key, action string, input any, version uint64, fields profileFields) (operation.Result, error) {
+	if version == 0 || fields.display != nil && !validDisplayName(*fields.display) ||
+		fields.phone != nil && utf8.RuneCountInString(*fields.phone) > 32 ||
+		fields.timeZone != nil && !validTimeZone(*fields.timeZone) {
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.RunChecked(ctx, a.ID.String(), action, key, input,
 		func(ctx context.Context, tx *sql.Tx) error { return session.LockActor(ctx, tx, a) },
 		func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-			if err := updateFields(ctx, tx, op, a.ID, version, name, phone, changePhone); err != nil {
+			log := memberactivity.Log{Operation: op, Actor: a.ID}
+			if err := updateFields(ctx, tx, log, a.ID, version, fields); err != nil {
 				return operation.Result{}, err
 			}
 			return result(a.ID, version+1), operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, action)
 		})
 }
 
-func updateFields(ctx context.Context, tx *sql.Tx, op, id uuid.UUID, version uint64, name, phone *string, changePhone bool) error {
+func updateFields(ctx context.Context, tx *sql.Tx, log memberactivity.Log, id uuid.UUID, version uint64, fields profileFields) error {
 	var previous string
 	if err := checkVersion(ctx, tx, id, version, &previous); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE account SET display_name=COALESCE(?,display_name),
-		phone=IF(?,?,phone),version=version+1 WHERE id=?`, name, changePhone, phone, id[:]); err != nil {
-		return err
-	}
-	if name != nil && *name != previous {
-		if err := publishDisplay(ctx, tx, op, id, *name); err != nil {
+	var oldPhone *string
+	var oldTimeZone string
+	if fields.changePhone || fields.timeZone != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT phone,time_zone FROM account WHERE id=?", id[:]).Scan(&oldPhone, &oldTimeZone); err != nil {
 			return err
 		}
-		return directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: id})
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE account SET display_name=COALESCE(?,display_name),
+		phone=IF(?,?,phone),time_zone=COALESCE(?,time_zone),version=version+1 WHERE id=?`,
+		fields.display, fields.changePhone, fields.phone, fields.timeZone, id[:]); err != nil {
+		return err
+	}
+	if fields.changePhone && (oldPhone == nil && fields.phone != nil ||
+		oldPhone != nil && (fields.phone == nil || *oldPhone != *fields.phone)) {
+		if err := log.Record(ctx, tx, id, memberactivity.Change{Category: "identity", Action: "profile_phone", Result: "changed"}); err != nil {
+			return err
+		}
+	}
+	if fields.timeZone != nil && *fields.timeZone != oldTimeZone {
+		if err := recordTimeZone(ctx, tx, log, id, oldTimeZone, *fields.timeZone); err != nil {
+			return err
+		}
+	}
+	if fields.display != nil && *fields.display != previous {
+		if err := log.Record(ctx, tx, id, memberactivity.Change{Category: "identity", Action: "profile_display_name", Result: "changed",
+			Before: &previous, After: fields.display}); err != nil {
+			return err
+		}
+		if err := publishDisplay(ctx, tx, log.Operation, id, *fields.display); err != nil {
+			return err
+		}
+		return directory.Publish(ctx, tx, log.Operation, uuid.Nil, directory.AffectedPerson{ID: id})
 	}
 	return nil
 }
@@ -315,6 +364,10 @@ func (p *Service) SetAvatar(ctx context.Context, a session.Actor, key string, ve
 					return operation.Result{}, err
 				}
 				version++
+				log := memberactivity.Log{Operation: op, Actor: a.ID}
+				if err := log.Record(ctx, tx, a.ID, memberactivity.Change{Category: "identity", Action: action, Result: "changed"}); err != nil {
+					return operation.Result{}, err
+				}
 			}
 			return result(a.ID, version), operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, action)
 		})

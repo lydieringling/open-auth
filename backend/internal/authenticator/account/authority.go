@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/engine"
 )
 
@@ -56,7 +57,7 @@ func (Authority) LockAccount(ctx context.Context, tx *sql.Tx, id uuid.UUID) (uin
 
 func (Authority) PlatformLoginEligible(ctx context.Context, tx *sql.Tx, id uuid.UUID) (bool, error) {
 	var eligible bool
-	err := tx.QueryRowContext(ctx, "SELECT kind=? FROM account WHERE id=?", Standard, id[:]).Scan(&eligible)
+	err := tx.QueryRowContext(ctx, "SELECT kind IN (?,?) FROM account WHERE id=?", Standard, CrossBase, id[:]).Scan(&eligible)
 	return eligible, err
 }
 
@@ -67,6 +68,23 @@ func (Authority) LockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID)
 		return engine.ErrGrant
 	}
 	return err
+}
+
+func (Authority) ApplicationLaunchPolicy(ctx context.Context, tx *sql.Tx, id, registration uuid.UUID) (uint64, bool, error) {
+	var base uuid.UUID
+	var version uint64
+	var available bool
+	err := tx.QueryRowContext(ctx, `SELECT r.base_id,r.version,COALESCE((`+entitlement.RegistrationAvailable+`),FALSE)
+		FROM app_registration r JOIN organization o ON o.id=r.base_id WHERE r.id=?`,
+		registration[:]).Scan(&base, &version, &available)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, engine.ErrGrant
+	}
+	if err != nil || !available {
+		return version, false, err
+	}
+	eligible, err := entitlement.Eligible(ctx, tx, id, registration, base)
+	return version, eligible, err
 }
 
 func (a Authority) findLoginAddress(ctx context.Context, name string) (uuid.UUID, error) {

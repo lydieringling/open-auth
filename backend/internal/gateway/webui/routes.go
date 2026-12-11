@@ -14,14 +14,15 @@ type pageRoute struct {
 
 const sideValues = "target|source|superior|system"
 const organizationActions = "rename|archive"
-const memberActions = "removeMember|assign|status|renameAccount|activate|reset|change"
+const memberActions = "removeMember|assign|status|renameAccount|activate|reset|change|hireDate"
 
-var auditQuery = map[string]string{"operation": "id", "task": "id"}
+var auditQuery = map[string]string{"operation": "id", "task": "id", "tab": "personal", "record": "id"}
 
 // Keep the page entry and the post-login destinations on the same route table.
 // Public pages and credential actions do not need a post-login destination.
 var consolePages = []pageRoute{
-	{"/account", nil},
+	{"/account", map[string]string{"section": "messages|audit", "message": "id", "record": "id"}},
+	{"/account/audit", map[string]string{"record": "id"}},
 	{"/account/requests", map[string]string{"action": "create"}},
 	{"/account/requests/{requestId}", map[string]string{"decision": "accept|withdraw"}},
 	{"/account/messages", nil},
@@ -62,6 +63,11 @@ var consolePages = []pageRoute{
 	{"/applications", map[string]string{"app": "id", "source": "id", "view": "sources|settings", "action": "revoke"}},
 	{"/approvals", map[string]string{"request": "id", "side": "|" + sideValues, "decision": "approve|reject|accept|withdraw"}},
 	{"/audit", auditQuery},
+}
+
+func CrossBaseReturnPath(raw string) bool {
+	path, _, _ := strings.Cut(raw, "?")
+	return path == "/account" || path == "/account/applications" || path == "/account/audit"
 }
 
 func ValidReturnPath(raw string) bool {

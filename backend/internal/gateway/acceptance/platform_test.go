@@ -121,12 +121,19 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	groupLead := newPerson(admin, base, "工作组管理员", "lead@example.test")
 	getMail := func(address string) credential.DeliveryMail {
 		t.Helper()
-		m, err := p.Credentials.PendingMail(ctx)
-		if err != nil || m.Recipient != address || !m.Sendable() {
-			t.Fatalf("mail work missing for %s: %v", address, err)
-		}
-		if err := p.Credentials.FinishMail(ctx, m, nil); err != nil {
+		job, err := p.Credentials.NextMail(ctx)
+		if err != nil {
 			t.Fatal(err)
+		}
+		var m credential.DeliveryMail
+		if err := p.Credentials.DeliverMail(ctx, job, func(mail credential.DeliveryMail) error {
+			m = mail
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if m.Recipient != address {
+			t.Fatalf("mail work missing for %s", address)
 		}
 		return m
 	}
@@ -175,7 +182,7 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		var out operation.Result
 		requestJSON(t, admin, origin, "POST", "/v1/management/registrations", "", map[string]any{
 			"base_id": base, "app_key": key, "name": "App " + key, "client_id": "client-" + key, "audience": "api-" + key, "redirect_uri": origin + "/cb/" + key,
-			"ttl_seconds": 86400, "directory_preset": "production", "reason": "登记验收应用",
+			"ttl_seconds": 86400, "mapping_mode": "partial", "reason": "登记验收应用",
 		}, &out, 200)
 		return out
 	}

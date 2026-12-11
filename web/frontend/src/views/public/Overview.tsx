@@ -31,8 +31,8 @@ export default function Overview() {
               <Typography component="h2" variant="h5">{t('overview.heading')}</Typography>
               <Typography color="text.secondary">{t('overview.description', { brand: BRAND_NAME })}</Typography>
               <div>
-                <Button component={Link} to="/onboarding" variant="contained" endIcon={<ArrowForwardRounded />}>
-                  {t('overview.openOnboarding')}
+                <Button component={Link} to="/manual" variant="contained" endIcon={<ArrowForwardRounded />}>
+                  {t('overview.openManual')}
                 </Button>
               </div>
             </Stack>

@@ -2,13 +2,20 @@
 package appdirectory
 
 import (
+	"encoding/json/v2"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
 
+const (
+	CompleteMapping = "complete"
+	PartialMapping  = "partial"
+)
+
 type DirectoryPolicy struct {
-	Preset        string `json:"preset"`
+	MappingMode   string `json:"mapping_mode"`
 	Permission    string `json:"permission"`
 	LocalAccounts string `json:"local_accounts"`
 }
@@ -26,6 +33,11 @@ type DirectoryStatus struct {
 	LastAck      *time.Time `json:"last_ack_at,omitempty"`
 }
 
+type MappingReview struct {
+	Version  uint64 `json:"scope_version,string"`
+	Prepared *bool  `json:"prepared"`
+}
+
 type Organization struct {
 	ID     uuid.UUID  `json:"id"`
 	Parent *uuid.UUID `json:"parent_id"`
@@ -41,8 +53,36 @@ type Identity struct {
 
 type PersonStatus struct {
 	Identity
-	State  string `json:"state"`
-	Frozen bool   `json:"frozen"`
+	PersonID  uuid.UUID    `json:"person_id,omitzero"`
+	State     string       `json:"state"`
+	Frozen    bool         `json:"frozen"`
+	HireDate  OptionalDate `json:"hire_date,omitzero"`
+	Relations []Relation   `json:"relations,omitempty"`
+}
+
+// OptionalDate distinguishes a withheld field from an authorized, empty date.
+type OptionalDate struct {
+	Present bool
+	Value   *string
+}
+
+func (d OptionalDate) IsZero() bool { return !d.Present }
+
+func (d OptionalDate) MarshalJSON() ([]byte, error) { return json.Marshal(d.Value) }
+
+func (d *OptionalDate) UnmarshalJSON(data []byte) error {
+	var value *string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value != nil {
+		date, err := time.Parse(time.DateOnly, *value)
+		if err != nil || date.Year() < 1000 || date.Format(time.DateOnly) != *value {
+			return errors.New("invalid hire date")
+		}
+	}
+	*d = OptionalDate{Present: true, Value: value}
+	return nil
 }
 
 type Person struct {
@@ -54,6 +94,15 @@ type Relation struct {
 	ID           uuid.UUID `json:"id"`
 	Organization uuid.UUID `json:"organization_id"`
 	Kind         string    `json:"kind"`
+	ValidFrom    time.Time `json:"valid_from,omitzero"`
+	Position     *Position `json:"position,omitempty"`
+}
+
+type Position struct {
+	Code      string    `json:"code"`
+	Name      string    `json:"name"`
+	ValidFrom time.Time `json:"valid_from"`
+	Version   uint64    `json:"version,string"`
 }
 
 type PersonUpdate struct {

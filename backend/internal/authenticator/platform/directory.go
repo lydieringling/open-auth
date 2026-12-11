@@ -18,6 +18,7 @@ import (
 type DirectoryNode struct {
 	organization.Organization
 	HasChildren bool `json:"has_children"`
+	RosterOpen  bool `json:"roster_open"`
 }
 
 type DirectoryPage = Page[DirectoryNode]
@@ -69,7 +70,7 @@ func (p *Service) directoryPage(ctx context.Context, a session.Actor, parent uui
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.parent_id,o.kind,o.name,o.state,o.version,
+	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.parent_id,o.kind,o.name,o.state,o.version,o.roster_open,
 		EXISTS(SELECT 1 FROM organization c WHERE c.parent_id=o.id AND (c.state='active' OR (? AND (c.state='draft' OR ?))))
 		FROM organization o
 		WHERE o.id>? AND (? OR o.parent_id<=>?) AND (? IS NULL OR o.id=? OR o.parent_id IS NOT NULL)
@@ -85,7 +86,7 @@ func (p *Service) directoryPage(ctx context.Context, a session.Actor, parent uui
 	out.Data = []DirectoryNode{}
 	for rows.Next() {
 		var n DirectoryNode
-		if err := rows.Scan(&n.ID, &n.Parent, &n.Kind, &n.Name, &n.State, &n.Version, &n.HasChildren); err != nil {
+		if err := rows.Scan(&n.ID, &n.Parent, &n.Kind, &n.Name, &n.State, &n.Version, &n.RosterOpen, &n.HasChildren); err != nil {
 			return out, err
 		}
 		out.Data = append(out.Data, n)
@@ -132,8 +133,8 @@ func (p *Service) readDirectoryPath(ctx context.Context, a session.Actor, id uui
 		out[i].Organization = org
 		if i < len(path)-1 {
 			out[i].HasChildren = true
-		} else if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM organization WHERE parent_id=? AND (state='active' OR ?))`,
-			id[:], system).Scan(&out[i].HasChildren); err != nil {
+		} else if err := tx.QueryRowContext(ctx, `SELECT roster_open,EXISTS(SELECT 1 FROM organization WHERE parent_id=? AND (state='active' OR ?))
+			FROM organization WHERE id=?`, id[:], system, id[:]).Scan(&out[i].RosterOpen, &out[i].HasChildren); err != nil {
 			return nil, err
 		}
 	}

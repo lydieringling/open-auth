@@ -14,8 +14,9 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, Navigate, useSearchParams } from 'react-router';
 import { EMPTY_ID, type DirectoryNode, type Profile, type Relation, type RosterPage } from '../../api/management';
+import { memberAuditPath, messagePath } from '../../api/messages';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
@@ -30,32 +31,49 @@ import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import ProfileSection from './ProfileSection';
+import Messages from './Messages';
 
 export default function Account() {
   const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
   const { me, reload: reloadSession } = useSession();
   const notifications = useNotifications();
   const title = t('navigation:pages.profile');
+  const restricted = me.kind === 'cross_base';
+  const [params] = useSearchParams();
+  const section = params.get('section');
   const profile = useResource<Profile>('/profile');
   const base = useResource<DirectoryNode[]>(me.base_id === EMPTY_ID ? null : '/management/directory/' + me.base_id + '/path');
   const refresh = () => { profile.reload(); base.reload(); reloadSession(); };
 
+  if (section === 'audit') return <Navigate to={memberAuditPath(params.get('record') ?? undefined)} replace />;
+  if (restricted && section === 'messages') {
+    return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account') }, { title }]} back={{ to: '/account' }}>
+      <Messages embedded />
+    </PageContainer>;
+  }
+
   return (
     <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account') }, { title }]} onRefresh={refresh}>
       <Box sx={{ display: 'grid', alignItems: 'start', gap: 2, gridTemplateColumns: {
-        xs: 'minmax(0, 1fr)', lg: me.system_admin ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 2fr)',
+        xs: 'minmax(0, 1fr)', lg: me.system_admin || restricted ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 2fr)',
       } }}>
         <Stack spacing={2}>
           <Section title={t('account.profile')} action={<Stack direction="row" spacing={0.5}>
             <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
           </Stack>}>
             <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
-            {(me.system_admin || me.kind === 'cross_base') && <Typography>{t('common:fields.loginAlias')} · {me.login_alias || '—'}</Typography>}
-            <Resource query={profile} loadingShape="fields">{(data) => <ProfileSection
-              key={JSON.stringify([data.display_name, data.phone])} profile={data} refreshing={profile.loading} reloadProfile={profile.reload} />}
+            {me.system_admin && <Typography>{t('common:fields.loginAlias')} · {me.login_alias || '—'}</Typography>}
+            <Resource query={profile} loadingShape="fields">{(data) => <>
+              <Typography>{t('hireDate.label')} · {data.hire_date ?? t('hireDate.empty')}</Typography>
+              <ProfileSection key={JSON.stringify([data.display_name, data.phone, data.time_zone])}
+                profile={data} refreshing={profile.loading} reloadProfile={profile.reload} />
+            </>}
             </Resource>
+            {restricted && <Button component={Link} to={messagePath(true)} variant="outlined" sx={{ alignSelf: 'flex-start' }}>
+              {t('navigation:pages.messages')}
+            </Button>}
           </Section>
-          <Section title={t('account.security')}>
+          {!restricted && <Section title={t('account.security')}>
             <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
             {!me.system_admin && (
               <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -63,15 +81,16 @@ export default function Account() {
                 <Button component={Link} to="/credentials/email" variant="outlined">{t('auth:credentials.manageEmail.title')}</Button>
               </Stack>
             )}
-          </Section>
-          {!me.system_admin && me.kind === 'standard' && <Section title={t('common:fields.loginAlias')}>
+          </Section>}
+          {!me.system_admin && <Section title={t('common:fields.loginAlias')}>
             <Box sx={{ maxWidth: '40rem' }}>
-              <LoginAliasForm key={me.version} endpoint="/credentials/login-alias" alias={me.login_alias} version={me.version} onConflict={refresh}
+              <LoginAliasForm key={me.version} endpoint="/credentials/login-alias" alias={me.login_alias} version={me.version}
+                lookupReceipt={!restricted} onConflict={refresh}
                 onSuccess={() => { refresh(); notifications.show(t('account.aliasSaved'), { severity: 'success', autoHideDuration: 3000 }); }} />
             </Box>
           </Section>}
         </Stack>
-        {!me.system_admin && (
+        {!me.system_admin && !restricted && (
           <Stack spacing={2}>
             <Section title={t('workspace.base')}>
               {me.base_id === EMPTY_ID ? <Typography>{t('workspace.noBase')}</Typography> : (

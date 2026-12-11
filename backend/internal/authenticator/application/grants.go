@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -30,16 +31,16 @@ func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.
 }
 
 type NewApplication struct {
-	Base      uuid.UUID `json:"base_id"`
-	Key       string    `json:"app_key"`
-	Name      string    `json:"name"`
-	Client    string    `json:"client_id"`
-	Audience  string    `json:"audience"`
-	Redirect  string    `json:"redirect_uri"`
-	LaunchURI *string   `json:"launch_uri,omitempty"`
-	TTL       uint32    `json:"ttl_seconds"`
-	Preset    string    `json:"directory_preset"`
-	Reason    string    `json:"reason"`
+	Base        uuid.UUID `json:"base_id"`
+	Key         string    `json:"app_key"`
+	Name        string    `json:"name"`
+	Client      string    `json:"client_id"`
+	Audience    string    `json:"audience"`
+	Redirect    string    `json:"redirect_uri"`
+	LaunchURI   *string   `json:"launch_uri,omitempty"`
+	TTL         uint32    `json:"ttl_seconds"`
+	MappingMode string    `json:"mapping_mode"`
+	Reason      string    `json:"reason"`
 }
 
 func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key string, in NewApplication) (operation.Result, error) {
@@ -53,7 +54,7 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 	if in.LaunchURI != nil && config.LaunchURL(*in.LaunchURI, p.allowLoopback) == nil {
 		return operation.Result{}, engine.ErrInput
 	}
-	if in.Preset != "administrative" && in.Preset != "production" {
+	if !validMappingMode(in.MappingMode) {
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.Run(ctx, a.ID.String(), "register_application", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
@@ -81,7 +82,7 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		if _, err := tx.ExecContext(ctx, "INSERT INTO delivery_progress (registration_id,stream_epoch) VALUES (?,?)", id[:], stream[:]); err != nil {
 			return operation.Result{}, err
 		}
-		if err := initializeDirectory(ctx, tx, id, in.Preset); err != nil {
+		if err := initializeDirectory(ctx, tx, id, in.MappingMode); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO grant_source (id,registration_id,holder_org_id,kind,granted_by,created_at)
@@ -169,7 +170,8 @@ func (p *Service) Grant(ctx context.Context, a session.Actor, key string, in Gra
 		if _, err := tx.ExecContext(ctx, "INSERT INTO grant_edge (child_id,registration_id,upstream_id) VALUES (?,?,?)", id[:], in.Registration[:], in.Upstream[:]); err != nil {
 			return operation.Result{}, err
 		}
-		if err := entitlement.PublishChanges(ctx, tx, before, op, in.Registration, base, false); err != nil {
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org}
+		if err := entitlement.PublishChanges(ctx, tx, before, log, in.Registration, base, false); err != nil {
 			return operation.Result{}, err
 		}
 		return operation.Result{ID: id, State: "active"}, operation.Audit(ctx, tx, a.ID, in.Org, uuid.Nil, in.Registration, op, "grant", in.Reason)
@@ -246,7 +248,8 @@ func (p *Service) RevokeGrant(ctx context.Context, a session.Actor, id uuid.UUID
 		if err != nil {
 			return operation.Result{}, err
 		}
-		if err := entitlement.PublishChanges(ctx, tx, before, op, registration, base, in.Immediate); err != nil {
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: org}
+		if err := entitlement.PublishChanges(ctx, tx, before, log, registration, base, in.Immediate); err != nil {
 			return operation.Result{}, err
 		}
 		return operation.Result{ID: id, State: "revoked"}, operation.Audit(ctx, tx, a.ID, org, uuid.Nil, registration, op, "revoke_grant", in.Reason)

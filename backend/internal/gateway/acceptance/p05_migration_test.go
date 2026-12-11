@@ -73,6 +73,9 @@ func TestP05UpgradeBaseline6(t *testing.T) {
 		t.Fatal("P05 migration changed baseline facts or fabricated historical messages")
 	}
 	applyMigration(t, db, "019_login_identifiers.sql")
+	applyMigration(t, db, p06DirectoryMigration)
+	sqlExec(t, db, "UPDATE app_directory SET preset='production' WHERE registration_id=?", reg[:])
+	applyMigration(t, db, p07Migration)
 	s.rebuild(t)
 	var after platform.Me
 	requestJSON(t, admin, s.origin, http.MethodGet, "/v1/management/me", "", nil, &after, 200)

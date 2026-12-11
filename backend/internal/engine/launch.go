@@ -35,28 +35,28 @@ func validLaunchNonce(nonce, ref string) bool {
 	return ok && err == nil && len(random) >= 16
 }
 
-func (s *Service) CreateLaunch(ctx context.Context, tx *sql.Tx, account, sid, management, registration uuid.UUID) (string, error) {
+func (s *Service) CreateLaunch(ctx context.Context, tx *sql.Tx, account, sid, management, registration uuid.UUID, version uint64) (string, error) {
 	ref := secret.Opaque()
 	fp := s.keys.Make("oidc-launch", ref)
 	_, err := tx.ExecContext(ctx, `INSERT INTO oidc_launch_context
-		(fingerprint_version,digest,account_id,sid,management_session_id,registration_id,created_at,expires_at)
-		VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6),TIMESTAMPADD(MINUTE,2,UTC_TIMESTAMP(6)))`,
-		fp.Version, fp.Digest[:], account[:], sid[:], management[:], registration[:])
+		(fingerprint_version,digest,account_id,sid,management_session_id,registration_id,registration_version,created_at,expires_at)
+		VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6),TIMESTAMPADD(MINUTE,2,UTC_TIMESTAMP(6)))`,
+		fp.Version, fp.Digest[:], account[:], sid[:], management[:], registration[:], version)
 	if err != nil {
 		return "", err
 	}
 	return ref, nil
 }
 
-func (s *Service) consumeLaunch(ctx context.Context, tx *sql.Tx, proof LaunchProof, session sessionState, registration uuid.UUID, now time.Time) error {
+func (s *Service) consumeLaunch(ctx context.Context, tx *sql.Tx, proof LaunchProof, session sessionState, registration uuid.UUID, version uint64, now time.Time) error {
 	if proof.ManagementSession == uuid.Nil || registration == uuid.Nil {
 		return ErrGrant
 	}
 	for _, fp := range s.keys.Candidates("oidc-launch", proof.Reference) {
 		res, err := tx.ExecContext(ctx, `UPDATE oidc_launch_context SET consumed_at=?
 			WHERE fingerprint_version=? AND digest=? AND account_id=? AND sid=? AND management_session_id=? AND registration_id=?
-			AND consumed_at IS NULL AND created_at<=? AND expires_at>?`,
-			now, fp.Version, fp.Digest[:], session.account[:], session.id[:], proof.ManagementSession[:], registration[:], now, now)
+			AND registration_version=? AND consumed_at IS NULL AND created_at<=? AND expires_at>?`,
+			now, fp.Version, fp.Digest[:], session.account[:], session.id[:], proof.ManagementSession[:], registration[:], version, now, now)
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -91,15 +92,35 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 			if _, err := tx.ExecContext(ctx, "INSERT INTO approval_step (request_id,side,org_id) VALUES (?,'system',?)", req[:], id[:]); err != nil {
 				return operation.Result{}, err
 			}
-			if err := enqueueNotification(ctx, tx, req, 1, "invitation", "", ""); err != nil {
+			if err := enqueueNotification(ctx, tx, req, op, 1, "invitation", "", ""); err != nil {
 				return operation.Result{}, err
 			}
 			if err := operation.Audit(ctx, tx, a.ID, id, in.Candidate, uuid.Nil, op, "invite_base", in.Reason); err != nil {
 				return operation.Result{}, err
 			}
+			log := memberactivity.Log{Operation: op, Actor: a.ID, Approval: req, Silent: true}
+			if err := recordApproval(ctx, tx, log, in.Candidate, a.ID, memberactivity.Change{Category: "approval", Action: "invite_base",
+				Result: "pending", Label: in.Name}); err != nil {
+				return operation.Result{}, err
+			}
 			return operation.Result{ID: req, State: "pending"}, directory.Publish(ctx, tx, op, id)
 		}
+		apps, err := entitlement.LockBaseRegistrations(ctx, tx, base)
+		if err != nil {
+			return operation.Result{}, err
+		}
+		before, err := entitlement.ForAccount(ctx, tx, in.Candidate, base, apps)
+		if err != nil {
+			return operation.Result{}, err
+		}
 		if err := organization.AddDuty(ctx, tx, in.Candidate, id); err != nil {
+			return operation.Result{}, err
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Parent}
+		if err := recordDuty(ctx, tx, log, in.Candidate, in.Name, "assigned"); err != nil {
+			return operation.Result{}, err
+		}
+		if err := entitlement.PublishAccountChanges(ctx, tx, before, log, in.Candidate, base, apps); err != nil {
 			return operation.Result{}, err
 		}
 		if err := operation.Audit(ctx, tx, a.ID, id, in.Candidate, uuid.Nil, op, "create_organization", in.Reason); err != nil {
@@ -148,7 +169,12 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 			return operation.Result{}, err
 		}
 		id := in.End
+		change := organization.MembershipChange{Actor: a.ID, Operation: op, Source: "administrative", Reason: in.Reason}
+		if err := tx.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&change.At); err != nil {
+			return operation.Result{}, err
+		}
 		affected := directory.AffectedPerson{ID: in.Account}
+		state := "joined"
 		if id != uuid.Nil {
 			account, target, err := organization.Membership(ctx, tx, id)
 			if err != nil {
@@ -157,20 +183,26 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 			if account != in.Account || target != org.ID {
 				return operation.Result{}, authenticator.ErrForbidden
 			}
-			if err := organization.EndMembership(ctx, tx, id); err != nil {
+			if err := organization.EndMembership(ctx, tx, id, change); err != nil {
 				return operation.Result{}, err
 			}
 			affected.FormerOrganization = org.ID
+			state = "left"
 		} else {
 			if _, err := tx.ExecContext(ctx, "UPDATE account SET home_base_id=? WHERE id=? AND home_base_id IS NULL", base[:], in.Account[:]); err != nil {
 				return operation.Result{}, err
 			}
-			id, err = organization.AddMember(ctx, tx, in.Account, org.ID)
+			id, err = organization.AddMember(ctx, tx, in.Account, org.ID, change)
 			if err != nil {
 				return operation.Result{}, err
 			}
 		}
-		if err := entitlement.PublishAccountChanges(ctx, tx, before, op, in.Account, base, apps); err != nil {
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org}
+		if err := log.Record(ctx, tx, in.Account, memberactivity.Change{Category: "organization", Action: "change_membership",
+			Result: state, Label: org.Name}); err != nil {
+			return operation.Result{}, err
+		}
+		if err := entitlement.PublishAccountChanges(ctx, tx, before, log, in.Account, base, apps); err != nil {
 			return operation.Result{}, err
 		}
 		if err := operation.Audit(ctx, tx, a.ID, org.ID, in.Account, uuid.Nil, op, "change_membership", in.Reason); err != nil {
@@ -256,7 +288,7 @@ func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uu
 			if err != nil {
 				return operation.Result{}, err
 			}
-			before := map[uuid.UUID]map[uuid.UUID]bool{}
+			before := map[uuid.UUID]entitlement.RegistrationAccess{}
 			for _, app := range apps {
 				before[app], err = entitlement.Snapshot(ctx, tx, app, base)
 				if err != nil {
@@ -281,8 +313,14 @@ func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uu
 			if _, err := tx.ExecContext(ctx, "UPDATE organization SET state='archived',version=version+1 WHERE id=?", id[:]); err != nil {
 				return operation.Result{}, err
 			}
+			log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org}
+			for _, person := range affected {
+				if err := recordDuty(ctx, tx, log, person.ID, org.Name, "removed"); err != nil {
+					return operation.Result{}, err
+				}
+			}
 			for _, app := range apps {
-				if err := entitlement.PublishChanges(ctx, tx, before[app], op, app, base, false); err != nil {
+				if err := entitlement.PublishChanges(ctx, tx, before[app], log, app, base, false); err != nil {
 					return operation.Result{}, err
 				}
 			}
@@ -371,10 +409,17 @@ func (p *Service) ChangeDuty(ctx context.Context, a session.Actor, key string, i
 				return operation.Result{}, err
 			}
 		}
-		if err := entitlement.PublishAccountChanges(ctx, tx, oldEligibility, op, outgoing, base, apps); err != nil {
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org}
+		if err := recordDuty(ctx, tx, log, outgoing, org.Name, "removed"); err != nil {
 			return operation.Result{}, err
 		}
-		if err := entitlement.PublishAccountChanges(ctx, tx, newEligibility, op, in.Account, base, apps); err != nil {
+		if err := recordDuty(ctx, tx, log, in.Account, org.Name, "assigned"); err != nil {
+			return operation.Result{}, err
+		}
+		if err := entitlement.PublishAccountChanges(ctx, tx, oldEligibility, log, outgoing, base, apps); err != nil {
+			return operation.Result{}, err
+		}
+		if err := entitlement.PublishAccountChanges(ctx, tx, newEligibility, log, in.Account, base, apps); err != nil {
 			return operation.Result{}, err
 		}
 		if err := operation.Audit(ctx, tx, a.ID, in.Org, in.Account, uuid.Nil, op, "change_duty", in.Reason); err != nil {
@@ -383,4 +428,21 @@ func (p *Service) ChangeDuty(ctx context.Context, a session.Actor, key string, i
 		return operation.Result{ID: org.ID, State: "completed"}, directory.Publish(ctx, tx, op, uuid.Nil,
 			directory.AffectedPerson{ID: in.Account}, directory.AffectedPerson{ID: outgoing, FormerOrganization: org.ID, FormerDuty: true})
 	})
+}
+
+func recordDuty(ctx context.Context, tx *sql.Tx, log memberactivity.Log, person uuid.UUID, name, result string) error {
+	if person == uuid.Nil {
+		return nil
+	}
+	if err := log.Record(ctx, tx, person, memberactivity.Change{Category: "organization", Action: "change_duty", Result: result, Label: name}); err != nil {
+		return err
+	}
+	if result != "removed" {
+		return nil
+	}
+	date, err := account.RestoreHireDate(ctx, tx, person)
+	if err != nil || date == nil {
+		return err
+	}
+	return log.Record(ctx, tx, person, memberactivity.Change{Category: "identity", Action: "change_hire_date", Result: "defaulted", After: date})
 }

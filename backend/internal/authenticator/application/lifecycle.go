@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/delivery"
+	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/config"
@@ -23,15 +25,16 @@ import (
 )
 
 type LifecycleInput struct {
-	Version     uint64         `json:"expected_version,string"`
-	Reason      string         `json:"reason"`
-	Action      string         `json:"action"`
-	Name        *string        `json:"name"`
-	Redirect    *string        `json:"redirect_uri"`
-	LaunchURI   jsontext.Value `json:"launch_uri,omitempty"`
-	TTL         *uint32        `json:"ttl_seconds"`
-	SyncDisplay *bool          `json:"sync_display_name"`
-	CloseAt     *time.Time     `json:"close_at"`
+	Version      uint64         `json:"expected_version,string"`
+	Reason       string         `json:"reason"`
+	Action       string         `json:"action"`
+	Name         *string        `json:"name"`
+	Redirect     *string        `json:"redirect_uri"`
+	LaunchURI    jsontext.Value `json:"launch_uri,omitempty"`
+	TTL          *uint32        `json:"ttl_seconds"`
+	SyncDisplay  *bool          `json:"sync_display_name"`
+	SyncTimeZone *bool          `json:"sync_time_zone"`
+	CloseAt      *time.Time     `json:"close_at"`
 }
 
 func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uuid.UUID, key string, in LifecycleInput) (operation.Result, error) {
@@ -47,7 +50,7 @@ func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uu
 		at := in.CloseAt.UTC().Truncate(time.Microsecond)
 		in.CloseAt = &at
 	}
-	settings := in.Name != nil || in.Redirect != nil || len(in.LaunchURI) > 0 || in.TTL != nil || in.SyncDisplay != nil
+	settings := in.Name != nil || in.Redirect != nil || len(in.LaunchURI) > 0 || in.TTL != nil || in.SyncDisplay != nil || in.SyncTimeZone != nil
 	if in.Version == 0 || !operation.ValidReason(in.Reason) || (in.CloseAt != nil) != (in.Action == "schedule_close") ||
 		settings != (in.Action == "configure") {
 		return operation.Result{}, engine.ErrInput
@@ -72,14 +75,15 @@ func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uu
 				return operation.Result{}, authenticator.ErrVersion
 			}
 			out := operation.Result{ID: id, State: r.state, Version: strconv.FormatUint(r.version+1, 10)}
-			if err := p.applyChange(ctx, tx, r, in, op, &out); err != nil {
+			log := memberactivity.Log{Operation: op, Actor: a.ID, Org: r.base}
+			if err := p.applyChange(ctx, tx, r, in, log, &out); err != nil {
 				return operation.Result{}, err
 			}
 			return out, operation.Audit(ctx, tx, a.ID, r.base, uuid.Nil, id, op, "registration_"+in.Action, in.Reason)
 		})
 }
 
-func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, in LifecycleInput, op uuid.UUID, out *operation.Result) error {
+func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, in LifecycleInput, log memberactivity.Log, out *operation.Result) error {
 	var err error
 	publish := true
 	switch in.Action {
@@ -104,12 +108,21 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 		publish = false
 		_, err = tx.ExecContext(ctx, `UPDATE app_registration SET branding_version=branding_version+IF(name<>COALESCE(?,name),1,0),
 			name=COALESCE(?,name),ttl_seconds=COALESCE(?,ttl_seconds),sync_display_name=COALESCE(?,sync_display_name),
-			launch_uri=IF(?,?,launch_uri),version=version+1
-			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, len(in.LaunchURI) > 0, launch, r.id[:])
+			sync_time_zone=COALESCE(?,sync_time_zone),launch_uri=IF(?,?,launch_uri),version=version+1
+			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, in.SyncTimeZone, len(in.LaunchURI) > 0, launch, r.id[:])
 	case "pause", "resume":
 		active := in.Action == "resume"
 		if active && r.state != "paused" || !active && r.state != "active" {
 			return authenticator.ErrVersion
+		}
+		if r.expires.Valid && r.expires.Time.After(r.now) {
+			access, err := entitlement.AvailabilitySnapshot(ctx, tx, r.id, r.base)
+			if err != nil {
+				return err
+			}
+			if err := entitlement.RecordAvailability(ctx, tx, access, log, active, in.Action); err != nil {
+				return err
+			}
 		}
 		r.state = "paused"
 		if active {
@@ -134,7 +147,7 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 		_, err = tx.ExecContext(ctx, "UPDATE app_registration SET close_at=NULL,version=version+1 WHERE id=?", r.id[:])
 	case "close":
 		out.State = "closed"
-		return p.closeRegistration(ctx, tx, r, op)
+		return p.closeRegistration(ctx, tx, r, log)
 	case "reissue_application":
 		publish = false
 		out.AppCredential = secret.Opaque()
@@ -162,11 +175,22 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 	if r.closeAt.Valid {
 		payload.CloseAt = &r.closeAt.Time
 	}
-	_, err = delivery.Publish(ctx, tx, op, r.id, "registration_changed", payload, false)
+	_, err = delivery.Publish(ctx, tx, log.Operation, r.id, "registration_changed", payload, false)
 	return err
 }
 
-func (p *Service) closeRegistration(ctx context.Context, tx *sql.Tx, r registration, op uuid.UUID) error {
+func (p *Service) closeRegistration(ctx context.Context, tx *sql.Tx, r registration, log memberactivity.Log) error {
+	// For an elapsed closure plan, compare with the state just before the plan took effect.
+	if r.state == "active" && r.expires.Valid && (r.expires.Time.After(r.now) ||
+		(r.closeAt.Valid && !r.expires.Time.Before(r.closeAt.Time))) {
+		access, err := entitlement.AvailabilitySnapshot(ctx, tx, r.id, r.base)
+		if err != nil {
+			return err
+		}
+		if err := entitlement.RecordAvailability(ctx, tx, access, log, false, "closed"); err != nil {
+			return err
+		}
+	}
 	if err := p.engine.ConfigureApplicationClient(ctx, tx, r.id, false, nil); err != nil {
 		return err
 	}
@@ -178,7 +202,7 @@ func (p *Service) closeRegistration(ctx context.Context, tx *sql.Tx, r registrat
 		return err
 	}
 	allowed := false
-	_, err := delivery.Publish(ctx, tx, op, r.id, "registration_changed",
+	_, err := delivery.Publish(ctx, tx, log.Operation, r.id, "registration_changed",
 		delivery.Payload{Scope: "registration", State: "closed", Mode: "instant", Eligibility: &allowed}, true)
 	return err
 }
@@ -188,7 +212,7 @@ func (p *Service) closeScheduled(ctx context.Context, tx *sql.Tx, r registration
 		return nil
 	}
 	op := uuid.New()
-	if err := p.closeRegistration(ctx, tx, r, op); err != nil {
+	if err := p.closeRegistration(ctx, tx, r, memberactivity.Log{Operation: op, Org: r.base}); err != nil {
 		return err
 	}
 	const action = "registration_close_due"

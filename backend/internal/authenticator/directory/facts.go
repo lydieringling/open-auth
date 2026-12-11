@@ -31,13 +31,15 @@ type relationFact struct {
 
 type personFact struct {
 	Person
-	Relations []relationFact `json:"relations"`
-	Removed   *relationFact  `json:"removed,omitempty"`
+	SourceHireDate *string        `json:"source_hire_date,omitempty"`
+	Relations      []relationFact `json:"relations"`
+	Removed        *relationFact  `json:"removed,omitempty"`
 }
 
 type Facts struct {
 	Organization *organizationFact `json:"organization,omitempty"`
 	People       []personFact      `json:"people"`
+	HireDateOnly bool              `json:"hire_date_only,omitempty"`
 }
 
 type AffectedPerson struct {
@@ -67,16 +69,17 @@ func readOrganization(ctx context.Context, tx *sql.Tx, id uuid.UUID) (organizati
 
 func readPerson(ctx context.Context, tx *sql.Tx, affected AffectedPerson) (personFact, error) {
 	var out personFact
-	err := tx.QueryRowContext(ctx, `SELECT e.issuer,e.subject,a.display_name,a.state,a.frozen FROM account a
+	err := tx.QueryRowContext(ctx, `SELECT a.id,e.issuer,e.subject,a.display_name,a.state,a.frozen,CAST(a.hire_date AS CHAR) FROM account a
 		JOIN engine_subject e ON e.account_id=a.id WHERE `+standard+` AND a.id=?`, affected.ID[:]).
-		Scan(&out.Issuer, &out.Subject, &out.DisplayName, &out.State, &out.Frozen)
+		Scan(&out.PersonID, &out.Issuer, &out.Subject, &out.DisplayName, &out.State, &out.Frozen, &out.SourceHireDate)
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.kind,o.id,p1.id,p2.id,p3.id FROM (
-		SELECT id,org_id,'membership' AS kind FROM membership WHERE account_id=? AND live_slot=1
-		UNION ALL SELECT id,org_id,'duty' FROM admin_duty WHERE account_id=? AND live_slot=1
-	) r JOIN organization o ON o.id=r.org_id `+ancestors+` WHERE o.state='active' ORDER BY r.kind,r.id`, affected.ID[:], affected.ID[:])
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.kind,o.id,p1.id,p2.id,p3.id,r.started_at,`+positionColumns+` FROM (
+		SELECT id,org_id,started_at,'membership' AS kind FROM membership WHERE account_id=? AND live_slot=1
+		UNION ALL SELECT id,org_id,started_at,'duty' FROM admin_duty WHERE account_id=? AND live_slot=1
+	) r JOIN organization o ON o.id=r.org_id `+ancestors+" "+positionJoins+` AND r.kind='membership'
+	WHERE o.state='active' ORDER BY r.kind,r.id`, affected.ID[:], affected.ID[:])
 	if err != nil {
 		return out, err
 	}
@@ -84,9 +87,12 @@ func readPerson(ctx context.Context, tx *sql.Tx, affected AffectedPerson) (perso
 	for rows.Next() {
 		var fact relationFact
 		var p1, p2, p3 uuid.UUID
-		if err := rows.Scan(&fact.ID, &fact.Kind, &fact.Organization, &p1, &p2, &p3); err != nil {
+		var metadata relationMetadata
+		if err := rows.Scan(&fact.ID, &fact.Kind, &fact.Organization, &p1, &p2, &p3, &metadata.from,
+			&metadata.positionFrom, &metadata.code, &metadata.name, &metadata.version); err != nil {
 			return out, err
 		}
+		metadata.apply(&fact.Relation, true)
 		fact.Lineage = lineage(fact.Organization, p1, p2, p3)
 		out.Relations = append(out.Relations, fact)
 	}
@@ -110,7 +116,15 @@ func readPerson(ctx context.Context, tx *sql.Tx, affected AffectedPerson) (perso
 // Publish appends one complete source change at the end of its business transaction.
 // The clock row serializes only journal commits. Reads of facts precede its lock.
 func Publish(ctx context.Context, tx *sql.Tx, op, organization uuid.UUID, affected ...AffectedPerson) error {
-	var facts Facts
+	return publish(ctx, tx, op, organization, false, affected)
+}
+
+func PublishHireDate(ctx context.Context, tx *sql.Tx, op, account uuid.UUID) error {
+	return publish(ctx, tx, op, uuid.Nil, true, []AffectedPerson{{ID: account}})
+}
+
+func publish(ctx context.Context, tx *sql.Tx, op, organization uuid.UUID, hireDateOnly bool, affected []AffectedPerson) error {
+	facts := Facts{HireDateOnly: hireDateOnly}
 	if organization != uuid.Nil {
 		value, err := readOrganization(ctx, tx, organization)
 		if err != nil {
@@ -153,8 +167,11 @@ func Publish(ctx context.Context, tx *sql.Tx, op, organization uuid.UUID, affect
 	return err
 }
 
-func (f Facts) Project(roots []uuid.UUID, duties bool) Changes {
+func (f Facts) Project(roots []uuid.UUID, duties, positions, hireDate bool) Changes {
 	out := Changes{Organizations: []Organization{}, People: []PersonUpdate{}}
+	if f.HireDateOnly && !hireDate {
+		return out
+	}
 	visible := func(path []uuid.UUID) bool {
 		return slices.ContainsFunc(path, func(id uuid.UUID) bool { return slices.Contains(roots, id) })
 	}
@@ -169,10 +186,16 @@ func (f Facts) Project(roots []uuid.UUID, duties bool) Changes {
 		person := PersonUpdate{Identity: fact.Identity, Relations: []Relation{}}
 		for _, relation := range fact.Relations {
 			if (duties || relation.Kind != "duty") && visible(relation.Lineage) {
+				if !positions {
+					relation.Position = nil
+				}
 				person.Relations = append(person.Relations, relation.Relation)
 			}
 		}
 		if len(person.Relations) > 0 {
+			if hireDate {
+				fact.Person.HireDate = appdirectory.OptionalDate{Present: true, Value: fact.SourceHireDate}
+			}
 			person.Person = &fact.Person
 		} else if fact.Removed == nil || (!duties && fact.Removed.Kind == "duty") || !visible(fact.Removed.Lineage) {
 			continue

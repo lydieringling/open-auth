@@ -47,12 +47,19 @@ func TestConsoleRouteInventory(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/account/requests?action=create", "/account/messages/" + id,
+		"/account/audit?record=" + id,
+		"/account?section=messages", "/account?section=messages&message=" + id, "/account?section=audit&record=" + id,
 		"/system/organizations?node=" + id, "/system/registrations?action=create",
 		"/system/registrations/" + id + "?view=directory", "/system/accounts/" + id + "?action=alias",
+		"/system/accounts/" + id + "?action=hireDate", "/organizations?account=" + id + "&action=hireDate",
+		"/system/organizations/" + id + "/members/" + id + "?action=hireDate",
+		"/orgs/" + id + "/members/" + id + "?action=hireDate",
 		"/orgs/" + id + "/members?action=add", "/orgs/" + id + "/grants/" + id + "?action=grant",
 		"/account/requests/" + id + "?decision=withdraw",
 		"/orgs/" + id + "/approvals/" + id + "/target?decision=approve",
 		"/system/audit?operation=" + id + "&task=" + id,
+		"/system/audit?tab=personal&record=" + id,
+		"/orgs/" + id + "/audit?tab=personal&record=" + id, "/audit?tab=personal&record=" + id,
 		"/applications?app=" + id + "&view=sources&source=" + id + "&action=revoke",
 		"/approvals?request=" + id + "&side=",
 	} {
@@ -65,6 +72,9 @@ func TestConsoleRouteInventory(t *testing.T) {
 		"/orgs/" + id + "/members?action=duty", "/account/applications?launch_url=https://other.invalid",
 		"/account/", "/system/accounts/missing", "/orgs/" + id + "/missing",
 		"/account/requests/" + id + "?code=redacted", "/account?return=%2Fsystem",
+		"/account?section=management", "/account?section=messages&message=missing",
+		"/account?section=messages&message=" + id + "&message=" + id,
+		"/account/audit?record=bad", "/account/audit?tab=management",
 		"/organizations?org=" + id + "&org=" + id, "/system/audit?task=%2f", "/system/audit#fragment",
 		"/orgs/" + id + "/approvals/" + id + "/other", "/system/registrations/" + id + "?view=other",
 		"/system%2faudit", "/assets/app.js", "/v1/management/me", "/credentials/password",
@@ -73,6 +83,10 @@ func TestConsoleRouteInventory(t *testing.T) {
 		if ValidReturnPath(path) {
 			t.Errorf("accepted invalid console target %q", path)
 		}
+	}
+	if !CrossBaseReturnPath("/account/audit?record="+id) || !CrossBaseReturnPath("/account?section=messages&message="+id) ||
+		CrossBaseReturnPath("/system/audit?tab=personal") {
+		t.Fatal("unexpected return target for a restricted session")
 	}
 	for _, path := range []string{"/orgs/" + id + "/missing", "/orgs/not-an-id", "/v1/management/example", "/assets/missing.js"} {
 		w := httptest.NewRecorder()

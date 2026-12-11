@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
@@ -34,6 +35,7 @@ const pageSize = 50
 
 type MemberFilter struct {
 	Search, State, Frozen, Kind string
+	HireFrom, HireTo            string
 }
 
 func enumFilter(value string, allowed ...string) bool {
@@ -45,6 +47,8 @@ func (p *Service) MemberPage(ctx context.Context, a session.Actor, org uuid.UUID
 	filter.Search = strings.TrimSpace(filter.Search)
 	if len([]rune(filter.Search)) > 160 || !enumFilter(filter.State, "pending", "active", "disabled") ||
 		!enumFilter(filter.Frozen, "true", "false") || !enumFilter(filter.Kind, "standard", "cross_base") ||
+		(filter.HireFrom != "" && !validHireDate(filter.HireFrom)) || (filter.HireTo != "" && !validHireDate(filter.HireTo)) ||
+		(filter.HireFrom != "" && filter.HireTo != "" && filter.HireFrom > filter.HireTo) ||
 		(filter.Kind != "" && (!a.System || org != uuid.Nil)) {
 		return page, engine.ErrInput
 	}
@@ -52,7 +56,8 @@ func (p *Service) MemberPage(ctx context.Context, a session.Actor, org uuid.UUID
 	if export {
 		format = "csv"
 	}
-	values := url.Values{"q": {filter.Search}, "state": {filter.State}, "frozen": {filter.Frozen}, "kind": {filter.Kind}, "format": {format}}
+	values := url.Values{"q": {filter.Search}, "state": {filter.State}, "frozen": {filter.Frozen}, "kind": {filter.Kind}, "format": {format},
+		"hire_from": {filter.HireFrom}, "hire_to": {filter.HireTo}}
 	scope := "member-page/" + a.ID.String() + "/" + org.String() + "?" + values.Encode()
 	tx, err := dbx.Begin(ctx, p.db)
 	if err != nil {
@@ -131,14 +136,28 @@ func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.U
 	} else if exact != uuid.Nil && a.System && org == uuid.Nil {
 		projection = `IF(a.kind='cross_base',COALESCE(i.name,''),''),'',''`
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind,`+projection+` FROM account a
-		LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1 `+joins+`
+	query := `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind,` + projection + `,
+		CAST(a.hire_date AS CHAR),` + account.HireDateExempt + `,
+		EXISTS(SELECT 1 FROM membership r JOIN organization g ON g.id=r.org_id AND g.state='active'
+			WHERE r.account_id=a.id AND r.live_slot=1 AND r.started_at<=UTC_TIMESTAMP(6)),COALESCE(pos.name,'')
+		FROM account a LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1
+		LEFT JOIN position_assignment x ON x.membership_id=m.id AND x.live_slot=1
+		LEFT JOIN position_entry pos ON pos.id=x.position_id ` + joins + `
 		WHERE a.id>? AND ((? AND ?=0x00000000000000000000000000000000) OR m.id IS NOT NULL)
 		AND (? IS NULL OR a.id=?) AND (?='' OR LOCATE(?,a.display_name)>0 OR LOCATE(LOWER(?),a.login_name)>0
 			OR LOCATE(LOWER(?),i.name)>0 OR BIN_TO_UUID(a.id)=LOWER(?))
-		AND (?='' OR a.state=?) AND (?='' OR a.frozen=(?='true')) AND (?='' OR a.kind=?)
-		ORDER BY a.id LIMIT ?`, org[:], after[:], a.System, org[:], id, id,
-		filter.Search, filter.Search, filter.Search, filter.Search, filter.Search, filter.State, filter.State, filter.Frozen, filter.Frozen, filter.Kind, filter.Kind, pageSize+1)
+		AND (?='' OR a.state=?) AND (?='' OR a.frozen=(?='true')) AND (?='' OR a.kind=?)`
+	args := []any{org[:], after[:], a.System, org[:], id, id, filter.Search, filter.Search, filter.Search, filter.Search, filter.Search,
+		filter.State, filter.State, filter.Frozen, filter.Frozen, filter.Kind, filter.Kind}
+	if filter.HireFrom != "" {
+		query += " AND a.hire_date>=CAST(? AS DATE)"
+		args = append(args, filter.HireFrom)
+	}
+	if filter.HireTo != "" {
+		query += " AND a.hire_date<=CAST(? AS DATE)"
+		args = append(args, filter.HireTo)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY a.id LIMIT ?", append(args, pageSize+1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +165,8 @@ func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.U
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind, &m.Alias, &m.Phone, &m.Email); err != nil {
+		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind, &m.Alias, &m.Phone, &m.Email,
+			&m.HireDate, &m.HireDateExempt, &m.InRoster, &m.Position); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

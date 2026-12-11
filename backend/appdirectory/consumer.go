@@ -115,11 +115,17 @@ func (c *Consumer) Status(ctx context.Context) (DirectoryStatus, error) {
 	var out DirectoryStatus
 	err := c.request(ctx, http.MethodGet, "/status", nil, &out)
 	if err == nil && (out.Registration != c.registration || out.ScopeVersion == 0 ||
+		(out.MappingMode != CompleteMapping && out.MappingMode != PartialMapping) ||
 		(out.State != "active" && out.State != "paused") ||
 		(out.Permission != "none" && out.Permission != "mirror" && out.Permission != "lookup")) {
 		err = errors.New("invalid directory status")
 	}
 	return out, err
+}
+
+func (c *Consumer) ConfirmMappingReview(ctx context.Context, version uint64, prepared bool) error {
+	var out MappingReview
+	return c.request(ctx, http.MethodPost, "/mapping-review", MappingReview{Version: version, Prepared: &prepared}, &out)
 }
 
 func (c *Consumer) Lookup(ctx context.Context, identity Identity) (PersonStatus, error) {

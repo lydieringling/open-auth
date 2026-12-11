@@ -12,6 +12,7 @@ import (
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/directory"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -105,7 +106,14 @@ func (p *Service) IssueCredential(ctx context.Context, a session.Actor, id uuid.
 		if err := operation.Audit(ctx, tx, a.ID, in.Org, id, uuid.Nil, op, "issue_"+in.Purpose, in.Reason); err != nil {
 			return operation.Result{}, err
 		}
-		return result, nil
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org, Silent: in.Purpose == "activate"}
+		if !log.Silent {
+			if _, err := tx.ExecContext(ctx, "UPDATE credential_action SET member_outcome_pending=TRUE WHERE id=?", result.ID[:]); err != nil {
+				return operation.Result{}, err
+			}
+		}
+		return result, log.Record(ctx, tx, id, memberactivity.Change{Category: "credential", Action: "issue_" + in.Purpose,
+			Result: "issued", After: maskAddress(in.Email)})
 	})
 }
 
@@ -176,7 +184,7 @@ func (p *Service) CreateAction(ctx context.Context, tx *sql.Tx, a session.Actor,
 	id := uuid.New()
 	code := secret.Opaque()
 	fp := p.keys.Make("credential-action", code)
-	if _, err := tx.ExecContext(ctx, "UPDATE credential_action SET cancelled_at=UTC_TIMESTAMP(6) WHERE account_id=? AND purpose=? AND live_slot=1", target[:], purpose); err != nil {
+	if err := supersedeLiveAction(ctx, tx, target, purpose); err != nil {
 		return operation.Result{}, err
 	}
 	minutes := 30
@@ -243,6 +251,10 @@ func (p *Service) RecoverByEmail(ctx context.Context, email, key string) error {
 			return out, nil
 		}
 		if _, err := p.CreateAction(ctx, tx, session.Actor{}, id, uuid.Nil, uuid.Nil, op, "reset", "email", "", ""); err != nil {
+			return operation.Result{}, err
+		}
+		log := memberactivity.Log{Operation: op, Silent: true}
+		if err := log.Record(ctx, tx, id, memberactivity.Change{Category: "credential", Action: "email_recovery", Result: "issued"}); err != nil {
 			return operation.Result{}, err
 		}
 		return out, operation.Audit(ctx, tx, uuid.Nil, uuid.Nil, id, uuid.Nil, op, "email_recovery")
@@ -333,6 +345,7 @@ func (p *Service) consumeCredential(ctx context.Context, tx *sql.Tx, id, target,
 	if expected != state || (state.state == "pending") != (purpose == "activate") || emailChange != (purpose == "change") {
 		return operation.Result{}, engine.ErrGrant
 	}
+	var previousEmail string
 	if channel == "email" {
 		kind := "bound"
 		if purpose == "activate" || emailChange {
@@ -349,16 +362,15 @@ func (p *Service) consumeCredential(ctx context.Context, tx *sql.Tx, id, target,
 		}
 		if purpose == "activate" || emailChange {
 			if emailChange {
-				var old string
-				err := tx.QueryRowContext(ctx, "SELECT display_email FROM email_claim WHERE kind='bound' AND account_id=? FOR UPDATE", target[:]).Scan(&old)
+				err := tx.QueryRowContext(ctx, "SELECT display_email FROM email_claim WHERE kind='bound' AND account_id=? FOR UPDATE", target[:]).Scan(&previousEmail)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return operation.Result{}, err
 				}
-				if old != "" {
+				if previousEmail != "" {
 					if _, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='bound' AND account_id=?", target[:]); err != nil {
 						return operation.Result{}, err
 					}
-					if err := p.enqueueMail(ctx, tx, op, target, state.emailVersion+1, "address_changed", old, uuid.Nil, ""); err != nil {
+					if err := p.enqueueMail(ctx, tx, op, target, state.emailVersion+1, "address_changed", previousEmail, uuid.Nil, ""); err != nil {
 						return operation.Result{}, err
 					}
 				}
@@ -371,7 +383,7 @@ func (p *Service) consumeCredential(ctx context.Context, tx *sql.Tx, id, target,
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE credential_action SET consumed_at=UTC_TIMESTAMP(6),consumed_by_operation_id=? WHERE id=?", op[:], id[:]); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE credential_action SET consumed_at=UTC_TIMESTAMP(6),consumed_by_operation_id=?,member_outcome_pending=FALSE WHERE id=?", op[:], id[:]); err != nil {
 		return operation.Result{}, err
 	}
 	if purpose == "activate" {
@@ -389,6 +401,11 @@ func (p *Service) consumeCredential(ctx context.Context, tx *sql.Tx, id, target,
 	}
 	result := operation.Result{ID: target, State: "completed"}
 	if err := operation.Audit(ctx, tx, actor, org, target, uuid.Nil, op, "redeem_"+purpose); err != nil {
+		return result, err
+	}
+	log := memberactivity.Log{Operation: op, Actor: actor, Org: org, Silent: actor == uuid.Nil || purpose == "activate"}
+	if err := log.Record(ctx, tx, target, memberactivity.Change{Category: "credential", Action: "redeem_" + purpose, Result: "completed",
+		Before: maskAddress(previousEmail), After: maskAddress(email)}); err != nil {
 		return result, err
 	}
 	if purpose == "activate" {

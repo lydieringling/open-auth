@@ -1,3 +1,4 @@
+import { useAccountTime } from '../../time/useAccountTime';
 import { useEffect, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
@@ -7,60 +8,69 @@ import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { write } from '../../api/client';
-import { messageReadEvent, type Message } from '../../api/messages';
+import { memberAuditPath, messageEndpoint, messagePath, messageReadEvent, type Message } from '../../api/messages';
 import CursorControls from '../../components/common/CursorControls';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordFields } from '../../components/common/RecordPage';
+import Section from '../../components/common/Section';
 import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
+import { useMessageLabel } from '../../i18n/useMessageLabel';
 import { orgPath } from '../../router/workspaceContext';
+import { MemberChanges } from './MemberAudit';
 
-const path = '/account/messages';
-const endpoint = '/management/messages';
-
-export default function Messages() {
+export default function Messages({ embedded = false }: { embedded?: boolean }) {
   const { messageId } = useParams();
-  return messageId ? <MessageDetail key={messageId} id={messageId.toLowerCase()} /> : <MessageList />;
+  const [params] = useSearchParams();
+  const id = embedded ? params.get('message') : messageId;
+  return id ? <MessageDetail key={id} id={id.toLowerCase()} embedded={embedded} /> : <MessageList embedded={embedded} />;
 }
 
-function MessageList() {
+function MessageList({ embedded }: { embedded: boolean }) {
+  const { format } = useAccountTime();
   const { t } = useTranslation(['management', 'navigation']);
-  const label = useDomainLabel();
+  const titleFor = useMessageLabel();
+  const endpoint = messageEndpoint(embedded);
   const [unread, setUnread] = useState(false);
   const page = useCursorPage<Message>(unread ? endpoint + '?unread=true' : endpoint);
   const title = t('navigation:pages.messages');
-  return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]} onRefresh={page.reload}>
-    <Stack spacing={1}>
+  const content = <Stack spacing={1}>
       <Button aria-pressed={unread} onClick={() => setUnread(!unread)} sx={{ alignSelf: 'flex-end' }}>{t('messages.unreadOnly')}</Button>
       <Resource query={page}>{({ data }) => data.length ? <List disablePadding>
         {data.map((message) => <ListItem key={message.id} disablePadding divider>
-          <ListItemButton component={Link} to={path + '/' + message.id} sx={{ gap: 1 }}>
-            <ListItemText primary={t(`messages.${message.kind}`, { kind: label(message.request_kind), organization: message.organization })}
-              secondary={new Date(message.created_at).toLocaleString()}
+          <ListItemButton component={Link} to={messagePath(embedded, message.id)} sx={{ gap: 1 }}>
+            <ListItemText primary={titleFor(message)}
+              secondary={format(message.created_at)}
               slotProps={{ primary: { sx: { fontWeight: message.read_at ? 400 : 700, overflowWrap: 'anywhere' } } }} />
             {!message.read_at && <Typography variant="caption" color="primary.main" sx={{ flexShrink: 0 }}>{t('messages.unread')}</Typography>}
           </ListItemButton>
         </ListItem>)}
       </List> : <Typography color="text.secondary">{t('messages.empty')}</Typography>}</Resource>
       <CursorControls {...page} />
-    </Stack>
+    </Stack>;
+  return embedded ? <Section title={title}>{content}</Section> : <PageContainer
+    title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]} onRefresh={page.reload}>
+    {content}
   </PageContainer>;
 }
 
-function MessageDetail({ id }: { id: string }) {
+function MessageDetail({ id, embedded }: { id: string; embedded: boolean }) {
+  const { format } = useAccountTime();
   const { t } = useTranslation(['management', 'navigation']);
   const label = useDomainLabel();
-  const query = useResource<Message>(endpoint + '/' + id);
+  const titleFor = useMessageLabel();
+  const endpoint = messageEndpoint(embedded) + '/' + encodeURIComponent(id);
+  const query = useResource<Message>(endpoint);
   const [saved, setSaved] = useState<Message>();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
   const message = query.data && (saved ?? query.data);
-  const title = message ? t(`messages.${message.kind}`, { kind: label(message.request_kind), organization: message.organization }) : t('messages.detail');
+  const title = message ? titleFor(message) : t('messages.detail');
   useEffect(() => () => active.current?.abort(), []);
 
   async function markRead() {
@@ -70,7 +80,7 @@ function MessageDetail({ id }: { id: string }) {
     setBusy(true);
     setError(undefined);
     try {
-      const result = await write<Message>('POST', endpoint + '/' + id + '/read', {}, crypto.randomUUID(), request.signal);
+      const result = await write<Message>('POST', endpoint + '/read', {}, crypto.randomUUID(), request.signal);
       if (!request.signal.aborted) setSaved(result);
       window.dispatchEvent(new Event(messageReadEvent));
     } catch (failure) {
@@ -81,7 +91,7 @@ function MessageDetail({ id }: { id: string }) {
     }
   }
 
-  return <RecordPage title={title} parent={{ title: t('navigation:pages.messages'), path }} onRefresh={query.reload}>
+  const content = <>
     {error !== undefined && <Failure error={error} />}
     <Resource query={query} loadingShape="fields">{(row) => {
       const current = message ?? row;
@@ -89,16 +99,22 @@ function MessageDetail({ id }: { id: string }) {
       const request = row.kind === 'approval' ? root + '/approvals/' + row.request_id + '/' + row.side : '/account/requests/' + row.request_id;
       return <>
         <RecordFields fields={[
-          { label: t('messages.receivedAt'), value: new Date(row.created_at).toLocaleString() },
+          { label: t('messages.receivedAt'), value: format(row.created_at) },
           { label: t('fields.state'), value: current.read_at ? t('messages.read') : t('messages.unread') },
           ...(row.side ? [{ label: t('approvals.columns.side'), value: label(row.side) }] : []),
           ...(row.result_state ? [{ label: t('approvals.columns.outcome'), value: label(row.result_state) }] : []),
         ]} />
-        <Stack direction="row" spacing={1}>
-          <Button component={Link} to={request} variant="contained">{t('messages.openRequest')}</Button>
+        {row.changes && <MemberChanges changes={row.changes} />}
+        <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
+          {row.kind !== 'member_change' && <Button component={Link} to={request} variant="contained">{t('messages.openRequest')}</Button>}
+          {row.activity_id && <Button component={Link} to={memberAuditPath(row.activity_id)}
+            variant={row.kind === 'member_change' ? 'contained' : 'outlined'}>{t('messages.openActivity')}</Button>}
           {!current.read_at && <Button disabled={busy} onClick={() => void markRead()}>{t('messages.markRead')}</Button>}
         </Stack>
       </>;
     }}</Resource>
-  </RecordPage>;
+  </>;
+  const parent = { title: t('navigation:pages.messages'), path: messagePath(embedded) };
+  return embedded ? <Section title={title} action={<Button component={Link} to={parent.path}>{t('messages.viewAll')}</Button>}>{content}</Section>
+    : <RecordPage title={title} parent={parent} onRefresh={query.reload}>{content}</RecordPage>;
 }

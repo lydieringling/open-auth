@@ -11,6 +11,7 @@ import (
 	"open-auth/internal/authenticator/credential"
 	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -62,7 +63,8 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 		if _, err := organization.RequireDuty(ctx, tx, a, in.Org); err != nil {
 			return operation.Result{}, err
 		}
-		result, err := p.createAccount(ctx, tx, base, in)
+		change := organization.MembershipChange{Actor: a.ID, Operation: op, Source: "account", Reason: in.Reason}
+		result, err := p.createAccount(ctx, tx, base, in, change)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -74,25 +76,35 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 		if err := operation.Audit(ctx, tx, a.ID, in.Org, result.ID, uuid.Nil, op, "create_account", in.Reason); err != nil {
 			return operation.Result{}, err
 		}
+		activity := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org, Silent: true}
+		if err := activity.Record(ctx, tx, result.ID, memberactivity.Change{Category: "identity", Action: "create_account", Result: "pending"}); err != nil {
+			return result, err
+		}
 		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: result.ID})
 	})
 }
 
-func (p *Service) createAccount(ctx context.Context, tx *sql.Tx, base uuid.UUID, in NewAccount) (operation.Result, error) {
+func (p *Service) createAccount(ctx context.Context, tx *sql.Tx, base uuid.UUID, in NewAccount, change organization.MembershipChange) (operation.Result, error) {
 	id := uuid.New()
 	login := "u-" + strings.ReplaceAll(id.String(), "-", "")
 	if in.Kind == "" {
 		in.Kind = account.Standard
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,kind,state,created_at)
-		VALUES (?,?,?,?,?,'pending',UTC_TIMESTAMP(6))`, id[:], dbx.NullableID(base), login, in.DisplayName, in.Kind); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,kind,state,created_at,hire_date)
+		VALUES (?,?,?,?,?,'pending',UTC_TIMESTAMP(6),IF(?='standard',DATE(TIMESTAMPADD(HOUR,8,UTC_TIMESTAMP(6))),NULL))`,
+		id[:], dbx.NullableID(base), login, in.DisplayName, in.Kind, in.Kind); err != nil {
 		return operation.Result{}, err
 	}
 	if err := p.engine.ProvisionSubject(ctx, tx, id); err != nil {
 		return operation.Result{}, err
 	}
 	if in.Org != uuid.Nil {
-		if _, err := organization.AddMember(ctx, tx, id, in.Org); err != nil {
+		if change.At.IsZero() {
+			if err := tx.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&change.At); err != nil {
+				return operation.Result{}, err
+			}
+		}
+		if _, err := organization.AddMember(ctx, tx, id, in.Org, change); err != nil {
 			return operation.Result{}, err
 		}
 	}
@@ -155,7 +167,12 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 		if version != in.Version || state == "pending" {
 			return operation.Result{}, authenticator.ErrConflict
 		}
+		result := operation.Result{ID: id, State: in.State}
+		if state == in.State && frozen == in.Frozen {
+			return result, nil
+		}
 		nowActive, wasActive := in.State == "active" && !in.Frozen, state == "active" && !frozen
+		newlyFrozen := in.Frozen && !frozen
 		if !nowActive && wasActive {
 			rows, err := tx.QueryContext(ctx, "SELECT org_id FROM admin_duty WHERE account_id=? AND live_slot=1 ORDER BY org_id", id[:])
 			if err != nil {
@@ -211,7 +228,7 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 			}
 		}
 		for _, app := range apps {
-			if nowActive == wasActive && !(in.Frozen && !frozen) {
+			if nowActive == wasActive && !newlyFrozen {
 				continue
 			}
 			ok, err := entitlement.Eligible(ctx, tx, id, app.ID, app.Base)
@@ -222,12 +239,27 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 				return operation.Result{}, err
 			}
 		}
-		result := operation.Result{ID: id, State: in.State}
 		if err := operation.Audit(ctx, tx, a.ID, in.Org, id, uuid.Nil, op, "change_account_status", in.Reason); err != nil {
 			return result, err
 		}
-		if state == in.State && frozen == in.Frozen {
-			return result, nil
+		newlyDisabled := in.State == "disabled" && state == "active"
+		activity := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org, Silent: newlyFrozen || newlyDisabled}
+		status := func(state string, frozen bool) *string {
+			if frozen && state == "active" {
+				state = "frozen"
+			} else if frozen {
+				state = "disabled_frozen"
+			}
+			return &state
+		}
+		if err := activity.Record(ctx, tx, id, memberactivity.Change{Category: "status", Action: "change_account_status", Result: "changed",
+			Before: status(state, frozen), After: status(in.State, in.Frozen)}); err != nil {
+			return result, err
+		}
+		if newlyFrozen {
+			if err := p.Credentials.QueueNotice(ctx, tx, op, id, "account_frozen"); err != nil {
+				return result, err
+			}
 		}
 		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: id})
 	})

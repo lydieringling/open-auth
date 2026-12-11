@@ -32,8 +32,9 @@ func (p *Service) StartLaunch(ctx context.Context, a session.Actor, id uuid.UUID
 	var uri string
 	var available bool
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(r.launch_uri,''),COALESCE((`+entitlement.RegistrationAvailable+`) AND c.enabled,FALSE)
-		FROM account a JOIN organization o ON o.id=a.home_base_id JOIN app_registration r ON r.base_id=o.id
-		JOIN oidc_client c ON c.registration_id=r.id WHERE a.id=? AND r.id=? AND a.kind='standard'`, a.ID[:], r.id[:]).Scan(&uri, &available)
+		FROM account a JOIN app_registration r ON r.id=? JOIN organization o ON o.id=r.base_id
+		JOIN oidc_client c ON c.registration_id=r.id WHERE a.id=? AND (a.kind='cross_base' OR a.home_base_id=r.base_id)`,
+		r.id[:], a.ID[:]).Scan(&uri, &available)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !available) {
 		return "", authenticator.ErrForbidden
 	}
@@ -51,7 +52,7 @@ func (p *Service) StartLaunch(ctx context.Context, a session.Actor, id uuid.UUID
 	if !eligible {
 		return "", authenticator.ErrForbidden
 	}
-	ref, err := p.engine.CreateLaunch(ctx, tx, a.ID, a.SID, a.Session, id)
+	ref, err := p.engine.CreateLaunch(ctx, tx, a.ID, a.SID, a.Session, id, r.version)
 	if err != nil {
 		return "", err
 	}

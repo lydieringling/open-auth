@@ -17,7 +17,7 @@
 
 M3 验收用例位于 [应用交付与生命周期](../backend/internal/gateway/acceptance/delivery_test.go)和[资料、Logo 及审计](../backend/internal/gateway/acceptance/profile_test.go)。故障通过隔离数据库触发器、可控时间数据及回环 MongoDB 断连端口复测。业务受保护 API 由两个独立监听实例验证。
 
-[P-03 验收用例](../backend/internal/gateway/acceptance/cross_base_test.go)覆盖基线 5 到 6 升级、两个基地上的准入与冻结、当面重置、平台会话拒绝，以及直属成员名单的字段、分页和退出。
+[跨基地与同组织名单用例](../backend/internal/gateway/acceptance/cross_base_test.go)覆盖基线 5 到 6 升级、两个基地上的准入与冻结、当面重置、现行受限平台会话，以及直属成员名单的字段、分页和退出。
 
 ## 控制台自动化浏览器验收
 
@@ -37,6 +37,8 @@ npm --prefix web/frontend exec -- playwright install chromium
 P-05 的隔离接口验收使用 `TestP05ConsoleQueries`、`TestP05Messages`、`TestP05QuickLogin` 和 `TestP05UpgradeBaseline6`。账号队列在真实 MySQL 中核对邮件排队、发送和设密事实。消息使用审批回滚及物化中断验证重试。快登使用独立 OIDC 客户端、真实回调和受保护 API 核对准入主体。回退演练按数据库基线说明从备份恢复原版成套构建。 [配套发布和回退](../schemas/README.md#p-05-配套发布与回退)
 
 ## P-06 验收
+
+本节保留基线 10 的发布复演方式。涉及旧构建的发布用例从 P-06 对应源码运行，使用同阶段的迁移清单、构建和配置。当前平台的常规回归及回退使用下节的 P-07 套件。
 
 自动化使用 `TestP06AccountsAndCandidates`、`TestP06DirectoryPilots`、`TestP06DirectoryCapacity` 和 `TestP06UpgradeFromBaseline8`。两个试点各用一个业务 MySQL 库，执行真实 OIDC 回调、v2 准入、快登、JSON 续期和业务 API。对照快照页、持久 Inbox、目录与安全事件水位及旧会话的实际阻断。浏览器套件覆盖 v2 接入文档、显式预设、公开注册重名、390px 键盘切页、本人别名、审批查询、名单列及 P-04/P-05 回归。
 
@@ -59,6 +61,54 @@ Copy-Item -LiteralPath web/frontend/dist -Destination $env:P06_V2_RELEASE -Recur
 ```
 
 OpenAPI 3.1 验收使用 `openapi-spec-validator backend/internal/gateway/.docs/api/openapi.yaml`。用例和结果见 [P-06 v2 切换验收](../.docs/archive/2026-12-03/P-06-账号体验与应用组织目录实施计划.md#95-切换验收记录)。
+
+`TestP06CutoverPreflight` 和 `TestP06Baseline10Rollback` 依赖 P-06 的基线 10 测试夹具。从 P-06 结项源码 `6a09319` 单独运行这两个发布用例。执行当前基线的回归时，留空 `P06_BASELINE10_RELEASE`，并用下文的 `P07_BASELINE10_RELEASE` 复验基线 10 至当前基线的配套升级。
+
+## P-07 验收
+
+生成的组织、人员、登记和业务记录使用隔离库。回退演练额外使用 P-06 v2 的基线 10 原构建。将该版本的 `open-auth.exe`、`directory-pilot.exe`、完整 `dist/` 及同版本业务库的三个初始化脚本放到同一构建目录。将 `backend/appinbox/schema.sql`、`backend/appdirectory/schema.sql`、`backend/internal/directorypilot/schema.sql` 分别保存为其中的 `schema/appinbox.sql`、`schema/appdirectory.sql` 和 `schema/pilot.sql`。
+
+```powershell
+npm --prefix web/frontend run build
+$env:P07_BASELINE10_RELEASE = 'D:/acceptance/open-auth-p06-v2'
+./scripts/dev/test-integration.ps1 -Race -ConsoleBrowser
+openapi-spec-validator backend/internal/gateway/.docs/api/openapi.yaml
+```
+
+- `TestP07OrganizationSource`、`TestP07OpenRoster` 和 `TestP07MappingTransition` 覆盖名册对账、归属和标签历史、名单权限、目录投影与业务库清点切换。 [隔离接口用例](../backend/internal/gateway/acceptance/p07_platform_test.go)
+- `TestP07CrossBaseTimeZone` 覆盖两个基地、实际 OIDC 快登、完整映射拦截、本人资料及获准应用重读时区。 `TestP07Browser` 验证职位管理、名单关闭后清除、公开书签、窄屏导航、时区转换和计划持久化。 [浏览器步骤](../web/frontend/scripts/p07-console.mjs)
+- `TestP07DirectoryActivityCommit` 验证目录重建或恢复代次变化时回滚写入，并在新镜像就绪后重试。`TestP07LocalAndMirrorActivities` 验证开启镜像后两类组织仍由各自的关系授权。`TestP07BusinessDateBoundaries` 核对跳过或重复午夜、固定 UTC+08:00 和整日跳过。`TestP07Browser` 同时核对日期查询下历史职位的摘要和详情。 [二次审查接口用例](../backend/internal/gateway/acceptance/p07_review_test.go) · [浏览器步骤](../web/frontend/scripts/p07-console.mjs)
+- `TestP07UnclassifiedMigration` 核对进入基线 11 前的登记阻断。设置 `P07_BASELINE10_RELEASE` 后，`TestP07Baseline10UpgradeRollback` 以原版网关创建旧登记和业务绑定，备份后升级。回退以原 issuer 和原构建恢复，并补齐安全操作、确认水位及实际凭证和会话拒绝。 [发布用例](../backend/internal/gateway/acceptance/p07_release_test.go) · [回退步骤](../schemas/README.md#p-07-配套发布与回退)
+- 终审补充 `TestP07Browser` 的单独资料保存、旧书签跳转及名单旧游标恢复。发布演练补完整镜像业务库从原构建带入既有活动，重建后用原人员键登录并持久化新活动。 [终审登记](../.docs/P-07-组织源与职能目录实施计划.md#9-终审修复)
+
+## P-08 验收
+
+使用基线 12 候选与基线 11 原配套构建。原构建目录包含网关、完整 `dist`、临时应用和 `schema/appinbox.sql`、`schema/appdirectory.sql`、`schema/pilot.sql`。原目录消费用例直接启动基线 11 临时应用。应用登记、邮箱及名册使用生成数据，所有平台和业务 MySQL 数据均由验收套件单独建立。
+
+```powershell
+npm --prefix web/frontend run build
+$env:P08_BASELINE11_RELEASE = 'D:/acceptance/open-auth-baseline11'
+$env:P08_CANDIDATE_RELEASE = 'D:/acceptance/open-auth-baseline12'
+$env:P08_MAILPIT_URL = 'http://127.0.0.1:18025'
+New-Item -ItemType Directory -Force -Path $env:P08_CANDIDATE_RELEASE | Out-Null
+go -C backend build -o (Join-Path $env:P08_CANDIDATE_RELEASE 'open-auth.exe') ./cmd/open-auth
+go -C backend build -o (Join-Path $env:P08_CANDIDATE_RELEASE 'directory-pilot.exe') ./cmd/directory-pilot
+Copy-Item -LiteralPath web/frontend/dist -Destination $env:P08_CANDIDATE_RELEASE -Recurse
+./scripts/dev/test-integration.ps1 -Race -ConsoleBrowser
+openapi-spec-validator backend/internal/gateway/.docs/api/openapi.yaml
+```
+
+`P08_MAILPIT_URL` 使用本地 Compose 的 Mailpit HTTP 端口，SMTP 端点读取同一开发配置。将 `P07_BASELINE10_RELEASE` 同时指向基线 10 原成套构建，可复演 A13 升级回退。可传 `-ChromiumExecutable` 复用本机 Chrome。
+
+- `TestP08HireDateAndPersonalAudit`、`TestP08AffectedMembers` 和 `TestP08ReliableMemberInbox` 验证日期授权、权限来源变更、冻结和审批例外、本人审计隔离、提交及物化回滚、进程重启和并发去重。 [平台接口用例](../backend/internal/gateway/acceptance/p08_member_test.go)
+- `TestP08HireDateProjection` 核对日期初始及增量、`null` 和省略、另一登记、撤权后的投影与 P-07 名单边界。 [目录用例](../backend/internal/gateway/acceptance/p08_directory_test.go)
+- `TestP08Browser` 以桌面和 320 像素窗口核对编辑、预览刷新及关闭焦点、单条已读、审计跳转、跨基地受限路由，以及同名应用登记 ID 和跨基地账号重新启用的消息与审计详情。 [浏览器脚本](../web/frontend/scripts/p08-console.mjs)
+- `TestP08FormalMail` 使用真实网关和 Mailpit，覆盖 SMTP 中断期间冻结及批准生效、恢复后实投、地址变更、无邮箱和终态筛选、组合激活及恢复已发送状态。`TestP08Baseline11UpgradeRollback` 使用旧网关、静态产物及目录消费者，核对基线回填与重跑、历史主体和数据库备份回退。缺少配套构建或 Mailpit 参数时相应测试显式跳过。 [邮件用例](../backend/internal/gateway/acceptance/p08_mail_test.go) · [升级回退用例](../backend/internal/gateway/acceptance/p08_release_test.go)
+- `TestP08Review*` 复验当面激活发出后修订日期、冻结期间物化终审结果，以及同名应用独立授权和实际准入。`TestP08FormalMail` 同时复验 Mailpit 已发送的激活码在修订日期后可使用一次。 [追加审查用例](../backend/internal/gateway/acceptance/p08_review_test.go) · [邮件用例](../backend/internal/gateway/acceptance/p08_mail_test.go)
+- `TestP08AccountRecoveryNotices` 核对解冻与重新启用的本人消息、冻结和停用免发、组合更新、无变化提交、同键重试、工作器重建及收件人隔离，并对照本人审计的前后状态。 [账号恢复用例](../backend/internal/gateway/acceptance/p08_member_test.go)
+- `TestP08HireDateKeepsActiveCredentials` 和 `TestP08ControlledActionSupersession` 核对日期修改及重发。 `TestP08MailHandoff` 验证同账号收件交接顺序、已交付任务、旧绑定取消及失败退避。 `TestP08NaturalApprovalExpiration` 核对并行过期处理、结果消息与本人审计。 `TestP08Browser` 还核对重新登录后恢复日期编辑、本人审计和跨基地消息定位。 [终审登记](../.docs/P-08-入职日期与成员知情实施计划.md#9-终审修复)
+
+A11 随真实考勤应用及获准名册单独验证。 [P-08 验收条件](../.docs/P-08-入职日期与成员知情实施计划.md#6-验收与退出条件)
 
 ## 一次性浏览器实操
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/application"
+	"open-auth/internal/authenticator/credential"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/platform"
 )
@@ -103,12 +104,19 @@ func TestP05ConsoleQueries(t *testing.T) {
 		if receipt.Action != "" || !receipt.SecretUnavailable {
 			t.Fatal("activation receipt disclosed the code")
 		}
-		mail, err := s.platform.Credentials.PendingMail(t.Context())
-		if err != nil || !mail.Sendable() {
-			t.Fatalf("expected durable activation email: %v", err)
-		}
-		if err := s.platform.Credentials.FinishMail(t.Context(), mail, nil); err != nil {
+		job, err := s.platform.Credentials.NextMail(t.Context())
+		if err != nil {
 			t.Fatal(err)
+		}
+		sent := false
+		if err := s.platform.Credentials.DeliverMail(t.Context(), job, func(credential.DeliveryMail) error {
+			sent = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !sent {
+			t.Fatal("expected durable activation email")
 		}
 		if !has(queue(manager.browser, dept.ID, "awaiting_recipient"), email.ID) {
 			t.Fatal("sent mail did not move to awaiting recipient")

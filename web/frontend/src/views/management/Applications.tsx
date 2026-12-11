@@ -18,7 +18,7 @@ import { TreeItem, treeItemClasses } from '@mui/x-tree-view/TreeItem';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { get } from '../../api/client';
-import { directoryPresets, EMPTY_ID, scoped, type Application, type ApplicationDirectoryPolicy, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
+import { mappingModes, EMPTY_ID, scoped, type Application, type ApplicationDirectoryPolicy, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
 import CursorControls from '../../components/common/CursorControls';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
@@ -71,10 +71,10 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
   const creating = kind === 'system' && params.get('action') === 'create';
   const [base, setBase] = useState('');
   const [state, setState] = useState('');
-  const [preset, setPreset] = useState('');
+  const [mappingMode, setMappingMode] = useState('');
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (!creating) setPreset('');
+    if (!creating) setMappingMode('');
   }, [creating]);
   const query = useResource<Application[]>(kind === 'organization' ? scoped('registrations', actingOrgId) : null);
   const page = useCursorPage<Application>(kind === 'system' && !creating
@@ -87,19 +87,19 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
     <RecordPage title={t('applications.register.title')} parent={{ title, path: listPath }} onRefresh={refresh}>
       <OperationContent onClose={() => void navigate(listPath, { replace: true })}>
         {(finish) => (
-            <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt disabled={!preset}
+            <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt disabled={!mappingMode}
               onConflict={() => { setRevision((value) => value + 1); refresh(); }} onSuccess={finish} fields={(data) => ({
                 base_id: noneOrId(data, 'base'), app_key: text(data, 'key'), name: text(data, 'name'),
                 client_id: text(data, 'client'), audience: text(data, 'audience'), redirect_uri: text(data, 'redirect'),
                 launch_uri: text(data, 'launch').trim() || null,
-                directory_preset: preset,
+                mapping_mode: mappingMode,
                 ttl_seconds: Number(text(data, 'ttl')), reason: text(data, 'reason'),
               })}>
               <OrganizationSelect key={revision} label={label('base')} name="base" required path={organizationCandidates('register_application')} />
-              <Field label={t('applications.directory.preset')} name="preset" select required value={preset}
-                onChange={(event) => setPreset(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
-                <MenuItem value="" disabled>{t('applications.directory.selectPreset')}</MenuItem>
-                {directoryPresets.map((value) => option(value, t(`applications.directory.${value}`)))}
+              <Field label={t('applications.directory.mode')} name="mapping_mode" select required value={mappingMode}
+                onChange={(event) => setMappingMode(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+                <MenuItem value="" disabled>{t('applications.directory.selectMode')}</MenuItem>
+                {mappingModes.map((value) => option(value, t(`applications.directory.${value}`)))}
               </Field>
               <Field label={t('applications.fields.key')} name="key" required />
               <Field label={t('applications.fields.displayName')} name="name" required />
@@ -146,7 +146,7 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
           ...(kind === 'system' ? [{ field: 'client_id', headerName: t('applications.fields.clientId'), minWidth: 160 }] : []),
         ]}
         actions={kind === 'system' && <>
-          <Button component={Link} to="/onboarding" variant="outlined">{t('public:onboarding.documents.title')}</Button>
+          <Button component={Link} to="/manual/integration" variant="outlined">{t('public:manual.documents.title')}</Button>
           <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(listPath, { action: 'create' })}>{t('applications.register.title')}</Button>
         </>} />
       {kind === 'system' && <CursorControls {...page} />}

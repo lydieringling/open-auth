@@ -87,6 +87,7 @@ func (p *Service) ConsumeLogin(ctx context.Context, cookie, state, code string) 
 type BrowserSession struct {
 	Cookie, CSRF string
 	Expires      time.Time
+	CrossBase    bool
 }
 
 func (p *Service) StartSession(ctx context.Context, login LoginFinish, result engine.ExchangeResult) (BrowserSession, error) {
@@ -130,7 +131,8 @@ func (p *Service) StartSession(ctx context.Context, login LoginFinish, result en
 		return session, err
 	}
 	var sessionEpoch uint64
-	if err := tx.QueryRowContext(ctx, "SELECT session_epoch FROM account WHERE id=?", e.AccountID[:]).Scan(&sessionEpoch); err != nil {
+	var crossBase bool
+	if err := tx.QueryRowContext(ctx, "SELECT session_epoch,kind='cross_base' FROM account WHERE id=?", e.AccountID[:]).Scan(&sessionEpoch, &crossBase); err != nil {
 		return session, err
 	}
 	sid, err := uuid.Parse(e.SessionID)
@@ -138,7 +140,7 @@ func (p *Service) StartSession(ctx context.Context, login LoginFinish, result en
 		return session, err
 	}
 	id := uuid.New()
-	session = BrowserSession{secret.Opaque(), secret.Opaque(), e.SessionExpiresAt}
+	session = BrowserSession{Cookie: secret.Opaque(), CSRF: secret.Opaque(), Expires: e.SessionExpiresAt, CrossBase: crossBase}
 	fp, csrf := p.keys.Make("management-session", session.Cookie), p.keys.Make("management-csrf", session.CSRF)
 	_, err = tx.ExecContext(ctx, `INSERT INTO management_session (id,account_id,sid,issuance_id,fingerprint_version,cookie_digest,csrf_fingerprint_version,csrf_digest,
 		session_epoch,recovery_generation,authenticated_at,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?)`,

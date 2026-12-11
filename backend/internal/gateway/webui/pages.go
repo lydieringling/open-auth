@@ -30,7 +30,8 @@ func (f *Pages) Register(mux *http.ServeMux) {
 	mux.Handle("GET /assets/", http.FileServerFS(f.dir))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{
-		"/{$}", "/onboarding", "/onboarding/guide", "/onboarding/protocol",
+		"/{$}", "/manual", "/manual/identity", "/manual/organization", "/manual/applications",
+		"/manual/integration", "/manual/integration/guide", "/manual/integration/protocol",
 		"/register",
 		"/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm",
 	} {

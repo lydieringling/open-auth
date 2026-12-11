@@ -23,7 +23,7 @@ import SignIn from '../views/auth/SignIn';
 import SignOut from '../views/auth/SignOut';
 import { ChangePassword, ConfirmEmail, ManageEmail, Recovery, RedeemCredential } from '../views/auth/Credentials';
 import Overview from '../views/public/Overview';
-import Onboarding from '../views/public/Onboarding';
+import Manual from '../views/public/Manual';
 import { PlatformSession, useSession, useSessionState } from './session';
 import { OrganizationPicker, OrganizationWorkspace, SystemWorkspace } from './workspaces';
 import { loginDestination } from './loginDestination';
@@ -46,9 +46,11 @@ const Legacy = lazy(() => import('./legacy'));
 
 const publicDashboardPages = [
   { path: '/', element: <Overview /> },
-  { path: 'onboarding', element: <Onboarding /> },
-  { path: 'onboarding/guide', element: <IntegrationDocument document="guide" /> },
-  { path: 'onboarding/protocol', element: <IntegrationDocument document="protocol" /> },
+  { path: 'manual', element: <Manual /> },
+  ...(['identity', 'organization', 'applications', 'integration'] as const).map((topic) =>
+    ({ path: 'manual/' + topic, element: <Manual topic={topic} /> })),
+  { path: 'manual/integration/guide', element: <IntegrationDocument document="guide" /> },
+  { path: 'manual/integration/protocol', element: <IntegrationDocument document="protocol" /> },
 ];
 
 function Dashboard() {
@@ -60,6 +62,10 @@ function Dashboard() {
   const publicPage = matchRoutes(publicDashboardPages, pathname) !== null;
   const session = state.status === 'authenticated' ? state.session : undefined;
   if (!publicPage && !session) return <RequireSession />;
+  const restricted = session?.me.kind === 'cross_base';
+  if (restricted && !publicPage && pathname !== '/account' && pathname !== '/account/applications' && pathname !== '/account/audit') {
+    return <Navigate to="/account/applications" replace />;
+  }
 
   const acting = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
   const authorized = session?.me.duties.some((duty) => duty.organization_id === acting);
@@ -71,7 +77,7 @@ function Dashboard() {
   return (
     <DashboardTheme>
       <DashboardLayout navigation={navigation}
-        actions={session ? <><DutyMenu /><MessageButton key={session.me.navigation_scope} /><AccountMenu /></> : signInAvailable && (wide ? (
+        actions={session ? <>{!restricted && <DutyMenu />}<MessageButton key={session.me.navigation_scope} restricted={restricted ?? false} /><AccountMenu /></> : signInAvailable && (wide ? (
           <Button href="/platform/login" variant="contained" size="small">{signIn}</Button>
         ) : (
           <Tooltip title={signIn}>
@@ -81,7 +87,7 @@ function Dashboard() {
         <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} scope={scope}>
           {systemLinks && <WorkspaceLinksSkeleton count={systemLinks.length} />}
         </PageSkeleton>}>
-          {pathname === '/' && hash === '#onboarding' ? <Navigate to="/onboarding" replace /> : (
+          {pathname === '/' && hash === '#onboarding' ? <Navigate to="/manual/integration" replace /> : (
             <Outlet key={session && !publicPage ? session.me.navigation_scope : undefined} />
           )}
         </Suspense>
@@ -114,6 +120,7 @@ function RequireSession() {
 function PrivateCredential({ email }: { email?: boolean }) {
   const { t } = useTranslation(['auth', 'common']);
   const { me, emailCode } = useSession();
+  if (me.kind === 'cross_base') return <Navigate to="/account/applications" replace />;
   if (me.system_admin) {
     return (
       <AuthLayout title={t('session.deployedCredentialsTitle')}
@@ -138,6 +145,7 @@ export default function AppRoutes() {
             <Route element={<Dashboard />}>
               {publicDashboardPages.map(({ path, element }) => <Route key={path} path={path} element={element} />)}
               <Route path="account" element={<Account />} />
+              <Route path="account/audit" element={<Audit />} />
               <Route path="account/requests/:requestId?" element={<Approvals />} />
               <Route path="account/messages/:messageId?" element={<Messages />} />
               <Route path="account/organizations/:orgId?">

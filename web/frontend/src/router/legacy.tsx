@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useLocation } from 'react-router';
 import { ApiError, get } from '../api/client';
 import { EMPTY_ID, scoped, type Application, type Approval, type Me, type Source } from '../api/management';
+import { memberAuditPath } from '../api/messages';
 import { Resource } from '../components/common/Feedback';
 import PageContainer from '../components/common/PageContainer';
 import { recordPath } from '../components/common/RecordPage';
@@ -131,6 +132,7 @@ async function resolvePath(page: Page, search: string, me: Me, signal: AbortSign
       return null;
     }
     case 'audit': {
+      if (safe.get('tab') === 'personal') return memberAuditPath(id('record'));
       const operation = id('operation');
       const task = id('task');
       if (!isRecordId(operation) || (params.has('task') && !isRecordId(task))) return null;

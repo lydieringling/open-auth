@@ -17,10 +17,7 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 	startLogin := func(w http.ResponseWriter, r *http.Request) {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		returnPath := query.Get("return")
-		if returnPath == "" && !query.Has("return") {
-			returnPath = "/account"
-		}
-		if err != nil || !httpx.ValidForm(query, "return") || !webui.ValidReturnPath(returnPath) {
+		if err != nil || !httpx.ValidForm(query, "return") || (query.Has("return") && !webui.ValidReturnPath(returnPath)) {
 			httpx.Error(w, http.StatusBadRequest, "INVALID_RETURN_PATH")
 			return
 		}
@@ -67,9 +64,16 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 		age := max(1, int(time.Until(session.Expires).Seconds()))
 		g.cookies.Set(w, "management", session.Cookie, age, true)
 		g.cookies.Set(w, "csrf", session.CSRF, age, false)
-		http.Redirect(w, r, flow.ReturnPath, http.StatusSeeOther)
+		destination := flow.ReturnPath
+		if destination == "" {
+			destination = "/account"
+		}
+		if session.CrossBase && (flow.ReturnPath == "" || !webui.CrossBaseReturnPath(destination)) {
+			destination = "/account/applications"
+		}
+		http.Redirect(w, r, destination, http.StatusSeeOther)
 	})
-	register("POST "+api+"/platform/logout", g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	register("POST "+api+"/platform/logout", g.authenticated(true, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		if err := p.Sessions.Logout(r.Context(), a); err != nil {
 			httpx.BusinessError(w, err)
 			return

@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/entitlement"
@@ -11,6 +12,8 @@ import (
 
 type PersonalApplication struct {
 	ID         uuid.UUID        `json:"id"`
+	Base       uuid.UUID        `json:"base_id"`
+	BaseName   string           `json:"base_name"`
 	Name       string           `json:"name"`
 	State      string           `json:"state"`
 	Available  bool             `json:"available"`
@@ -35,21 +38,31 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return nil, err
 	}
-	var base uuid.UUID
-	if err := tx.QueryRowContext(ctx, "SELECT home_base_id FROM account WHERE id=?", a.ID[:]).Scan(&base); err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, entitlement.EffectiveBaseSources+`, grants AS (
+	var rows *sql.Rows
+	if a.CrossBase {
+		rows, err = tx.QueryContext(ctx, `SELECT r.id,r.base_id,o.name,r.name,r.state,TRUE,r.launch_uri IS NOT NULL,
+			FALSE,FALSE,NULL,'','' FROM app_registration r JOIN organization o ON o.id=r.base_id
+			JOIN oidc_client c ON c.registration_id=r.id WHERE c.enabled AND `+entitlement.RegistrationAvailable+
+			` ORDER BY o.name,o.id,r.name,r.id`)
+	} else {
+		var base uuid.UUID
+		if err := tx.QueryRowContext(ctx, "SELECT home_base_id FROM account WHERE id=?", a.ID[:]).Scan(&base); err != nil {
+			return nil, err
+		}
+		rows, err = tx.QueryContext(ctx, entitlement.EffectiveBaseSources+`, grants AS (
 		SELECT s.registration_id,s.id,s.kind,g.name FROM live s
 		JOIN membership m ON `+entitlement.GrantedUse+` JOIN organization g ON g.id=s.holder_org_id WHERE m.account_id=?
 	), applications AS (
-		SELECT r.id,r.name,r.state,COALESCE((`+entitlement.RegistrationAvailable+`) AND c.enabled,FALSE) AS available,r.launch_uri IS NOT NULL AS has_launch,
+		SELECT r.id,r.base_id,o.name AS base_name,r.name,r.state,
+			COALESCE((`+entitlement.RegistrationAvailable+`) AND c.enabled,FALSE) AS available,r.launch_uri IS NOT NULL AS has_launch,
 			`+entitlement.BaseMember+` AS base_member,`+entitlement.BaseDuty+` AS base_duty
 		FROM account a JOIN organization o ON o.id=a.home_base_id JOIN app_registration r ON r.base_id=o.id
 		JOIN oidc_client c ON c.registration_id=r.id WHERE a.id=? AND r.state<>'closed'
-	) SELECT r.id,r.name,r.state,r.available,r.available AND r.has_launch,r.base_member,r.base_duty,g.id,COALESCE(g.kind,''),COALESCE(g.name,'')
+	) SELECT r.id,r.base_id,r.base_name,r.name,r.state,r.available,r.available AND r.has_launch,r.base_member,r.base_duty,
+		g.id,COALESCE(g.kind,''),COALESCE(g.name,'')
 		FROM applications r LEFT JOIN grants g ON g.registration_id=r.id
 		WHERE r.base_member OR r.base_duty OR g.id IS NOT NULL ORDER BY r.name,r.id,g.name,g.id`, base[:], a.ID[:], a.ID[:])
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +71,7 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 	for rows.Next() {
 		var app PersonalApplication
 		var source PersonalSource
-		if err := rows.Scan(&app.ID, &app.Name, &app.State, &app.Available, &app.QuickLogin, &app.BaseMember, &app.BaseDuty,
+		if err := rows.Scan(&app.ID, &app.Base, &app.BaseName, &app.Name, &app.State, &app.Available, &app.QuickLogin, &app.BaseMember, &app.BaseDuty,
 			&source.ID, &source.Kind, &source.Organization); err != nil {
 			return nil, err
 		}

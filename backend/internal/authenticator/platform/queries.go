@@ -39,6 +39,7 @@ type Me struct {
 	Email           string     `json:"email"`
 	Phone           string     `json:"phone"`
 	Alias           string     `json:"login_alias"`
+	TimeZone        string     `json:"time_zone"`
 	Kind            string     `json:"kind"`
 	System          bool       `json:"system_admin"`
 	Base            uuid.UUID  `json:"base_id"`
@@ -58,11 +59,15 @@ func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
 		return m, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.home_base_id,
-		COALESCE(a.phone,''),COALESCE(e.display_email,''),COALESCE(i.name,''),a.kind FROM account a
+		COALESCE(a.phone,''),COALESCE(e.display_email,''),COALESCE(i.name,''),a.kind,a.time_zone FROM account a
 		LEFT JOIN email_claim e ON e.bound_account_id=a.id LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2 WHERE a.id=?`, a.ID[:]).
-		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email, &m.Alias, &m.Kind)
+		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email, &m.Alias, &m.Kind, &m.TimeZone)
 	if err != nil {
 		return m, operation.DomainError(err)
+	}
+	if a.CrossBase {
+		m.Duties, m.Memberships = []Relation{}, []Relation{}
+		return m, tx.Commit()
 	}
 	m.Duties, err = relations(ctx, tx, "admin_duty", a.ID)
 	if err != nil {
@@ -128,11 +133,15 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 
 type Member struct {
 	Person
-	Membership uuid.UUID `json:"membership_id"`
-	Kind       string    `json:"kind,omitempty"`
-	Alias      string    `json:"login_alias,omitempty"`
-	Phone      string    `json:"phone,omitempty"`
-	Email      string    `json:"email,omitempty"`
+	HireDate       *string   `json:"hire_date"`
+	HireDateExempt bool      `json:"hire_date_exempt"`
+	Membership     uuid.UUID `json:"membership_id"`
+	Kind           string    `json:"kind,omitempty"`
+	Alias          string    `json:"login_alias,omitempty"`
+	Phone          string    `json:"phone,omitempty"`
+	Email          string    `json:"email,omitempty"`
+	InRoster       bool      `json:"in_roster"`
+	Position       string    `json:"position_name,omitempty"`
 }
 
 type RequestView struct {
@@ -348,8 +357,4 @@ func (p *Service) CheckOrganizationAccess(ctx context.Context, a session.Actor, 
 		return authenticator.ErrForbidden
 	}
 	return err
-}
-
-func (p *Service) UpdateProfile(ctx context.Context, a session.Actor, key, display, phone string, version uint64) (operation.Result, error) {
-	return p.Profiles.Legacy(ctx, a, key, display, phone, version)
 }

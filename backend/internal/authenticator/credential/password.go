@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 )
@@ -41,6 +42,10 @@ func (p *Service) ChangePassword(ctx context.Context, a session.Actor, key strin
 			return operation.Result{}, err
 		}
 		if err := account.InvalidateCredentials(ctx, tx, a.ID); err != nil {
+			return operation.Result{}, err
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID}
+		if err := log.Record(ctx, tx, a.ID, memberactivity.Change{Category: "credential", Action: "change_password", Result: "completed"}); err != nil {
 			return operation.Result{}, err
 		}
 		return operation.Result{ID: a.ID, State: "completed"}, operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, "change_password")

@@ -17,8 +17,10 @@ $compose = Get-DevelopmentComposeArgs $EnvFile
 Invoke-WithDevelopmentEnvironment $EnvFile {
     param($settings)
 
-    & docker @compose up -d --wait mysql mongo
-    if ($LASTEXITCODE -ne 0) { throw 'The local MySQL or MongoDB server did not become healthy.' }
+    $services = @('mysql', 'mongo')
+    if ($env:P08_MAILPIT_URL) { $services += 'mailpit' }
+    & docker @compose up -d --wait @services
+    if ($LASTEXITCODE -ne 0) { throw 'The local test dependencies did not become healthy.' }
     if (!$settings['OPEN_AUTH_INTEGRATION_MYSQL_DSN']) {
         $env:OPEN_AUTH_INTEGRATION_MYSQL_DSN = $settings['OPEN_AUTH_MYSQL_DSN']
     }

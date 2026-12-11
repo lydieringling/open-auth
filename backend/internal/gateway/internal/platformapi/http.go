@@ -15,6 +15,11 @@ import (
 )
 
 func (g routes) protected(write bool, h func(http.ResponseWriter, *http.Request, session.Actor)) http.HandlerFunc {
+	return g.authenticated(write, false, h)
+}
+
+// Only handlers that expressly opt in may use a cross-base platform session.
+func (g routes) authenticated(write, allowCrossBase bool, h func(http.ResponseWriter, *http.Request, session.Actor)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
 			return g.platform.AuditResponse(ctx, r.Pattern, status, code)
@@ -43,12 +48,24 @@ func (g routes) protected(write bool, h func(http.ResponseWriter, *http.Request,
 			httpx.BusinessError(w, err)
 			return
 		}
+		if a.CrossBase && !allowCrossBase {
+			httpx.BusinessError(w, authenticator.ErrForbidden)
+			return
+		}
 		h(w, r, a)
 	}
 }
 
 func writePlatform[T any](g routes, run func(context.Context, session.Actor, string, T) (operation.Result, error)) http.HandlerFunc {
-	return g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+	return writeActor(g, false, run)
+}
+
+func writeSelf[T any](g routes, run func(context.Context, session.Actor, string, T) (operation.Result, error)) http.HandlerFunc {
+	return writeActor(g, true, run)
+}
+
+func writeActor[T any](g routes, allowCrossBase bool, run func(context.Context, session.Actor, string, T) (operation.Result, error)) http.HandlerFunc {
+	return g.authenticated(true, allowCrossBase, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		var in T
 		if !httpx.ReadJSON(w, r, &in) {
 			httpx.BusinessError(w, engine.ErrInput)

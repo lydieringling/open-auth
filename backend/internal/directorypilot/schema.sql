@@ -2,7 +2,9 @@
 CREATE TABLE pilot_config (
   singleton TINYINT PRIMARY KEY CHECK (singleton=1),
   registration_id CHAR(36) NOT NULL,
-  preset ENUM('administrative','production') NOT NULL
+  preset ENUM('administrative','production') DEFAULT NULL,
+  writes_paused BOOLEAN NOT NULL DEFAULT FALSE,
+  reviewed_version BIGINT UNSIGNED
 ) ENGINE=InnoDB;
 
 CREATE TABLE pilot_person (
@@ -11,6 +13,7 @@ CREATE TABLE pilot_person (
   display_name VARCHAR(160) NOT NULL,
   issuer VARCHAR(255),
   subject VARCHAR(255),
+  platform_person_id CHAR(36) UNIQUE,
   login VARCHAR(64) UNIQUE,
   password_hash VARBINARY(72),
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -59,6 +62,10 @@ CREATE TABLE pilot_activity (
   organization_id CHAR(36) NOT NULL,
   detail VARCHAR(160) NOT NULL,
   occurred_at DATETIME(6) NOT NULL,
+  directory_relation_id CHAR(36),
+  directory_valid_from DATETIME(6),
+  directory_position_code VARCHAR(32),
+  directory_position_version BIGINT UNSIGNED,
   FOREIGN KEY (person_id) REFERENCES pilot_person(id),
   KEY (person_id,occurred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
@@ -47,7 +48,7 @@ type Service struct {
 func New(ctx context.Context, db *sql.DB, client *http.Client, cfg Config) (*Service, error) {
 	origin, err := url.Parse(cfg.Origin)
 	if err != nil || origin.Hostname() == "" || origin.Path != "" || origin.RawQuery != "" || origin.User != nil || origin.Fragment != "" ||
-		(origin.Scheme != "https" && origin.Scheme != "http") || (cfg.Preset != Administrative && cfg.Preset != Production) ||
+		(origin.Scheme != "https" && origin.Scheme != "http") ||
 		!validLogin(cfg.Maintainer, cfg.MaintainerPassword) || cfg.Instance == "" {
 		return nil, errors.New("invalid pilot configuration")
 	}
@@ -61,12 +62,8 @@ func New(ctx context.Context, db *sql.DB, client *http.Client, cfg Config) (*Ser
 	if err != nil {
 		return nil, err
 	}
-	status, err := directory.Status(ctx)
-	if err != nil {
+	if _, err := directory.Status(ctx); err != nil {
 		return nil, err
-	}
-	if status.Preset != cfg.Preset {
-		return nil, errors.New("pilot preset does not match the registration")
 	}
 	inbox, err := appinbox.New(db, client, cfg.Issuer, cfg.Registration.String(), cfg.Credential)
 	if err != nil {
@@ -93,15 +90,15 @@ func (p *Service) initialize(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO pilot_config VALUES (1,?,?) ON DUPLICATE KEY UPDATE singleton=singleton`,
-		p.cfg.Registration.String(), p.cfg.Preset); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO pilot_config (singleton,registration_id) VALUES (1,?) ON DUPLICATE KEY UPDATE singleton=singleton`,
+		p.cfg.Registration.String()); err != nil {
 		return err
 	}
-	var id, preset string
-	if err := tx.QueryRowContext(ctx, "SELECT registration_id,preset FROM pilot_config WHERE singleton=1 FOR UPDATE").Scan(&id, &preset); err != nil {
+	var id string
+	if err := tx.QueryRowContext(ctx, "SELECT registration_id FROM pilot_config WHERE singleton=1 FOR UPDATE").Scan(&id); err != nil {
 		return err
 	}
-	if id != p.cfg.Registration.String() || preset != p.cfg.Preset {
+	if id != p.cfg.Registration.String() {
 		return errors.New("pilot database belongs to a different registration")
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO pilot_person (id,kind,display_name,login,password_hash)
@@ -116,11 +113,6 @@ func (p *Service) SyncSafety(ctx context.Context) error {
 }
 
 func (p *Service) SyncDirectory(ctx context.Context) error {
-	if p.cfg.Preset != Administrative {
-		// Production instances use lookup and must never consume a mirror
-		// after their registration is switched to the administrative preset.
-		return nil
-	}
 	if err := p.directory.Sync(ctx); err != nil {
 		return err
 	}
@@ -128,22 +120,35 @@ func (p *Service) SyncDirectory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if status.Preset != Administrative || status.Permission != "mirror" || !status.Ready {
+	if status.Permission != "mirror" || !status.Ready || status.State != "active" {
 		return nil
 	}
+	tx, err := p.businessWrite(ctx, status, false)
+	if errors.Is(err, errWritesPaused) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	// Reserve stable local personnel keys before any OIDC login. Removing the
 	// projection leaves these keys available to historical business records.
-	_, err = p.db.ExecContext(ctx, `INSERT INTO pilot_person (id,kind,display_name,issuer,subject)
-		SELECT SHA2(CONCAT(LENGTH(p.issuer),':',p.issuer,p.subject),256),'mapped','',p.issuer,p.subject
+	_, err = tx.ExecContext(ctx, `INSERT INTO pilot_person (id,kind,display_name,issuer,subject,platform_person_id)
+		SELECT SHA2(CONCAT(LENGTH(p.issuer),':',p.issuer,p.subject),256),'mapped','',p.issuer,p.subject,p.person_id
 		FROM open_auth_directory_person p JOIN open_auth_directory_state d ON d.registration_id=p.registration_id
-		WHERE p.registration_id=? AND d.active AND d.epoch=? ON DUPLICATE KEY UPDATE id=pilot_person.id`,
-		p.cfg.Registration.String(), status.Epoch.String())
-	return err
+		WHERE p.registration_id=? AND d.active AND d.epoch=? AND d.scope_version=? AND d.recovery_generation=? AND p.person_id IS NOT NULL
+		ON DUPLICATE KEY UPDATE platform_person_id=IF(pilot_person.issuer=p.issuer AND pilot_person.subject=p.subject,
+			COALESCE(pilot_person.platform_person_id,p.person_id),pilot_person.platform_person_id)`,
+		p.cfg.Registration.String(), status.Epoch.String(), status.ScopeVersion, status.Recovery)
+	if err != nil {
+		return err
+	}
+	return p.commitPolicy(ctx, tx, status, true)
 }
 
 func (p *Service) activePolicy(ctx context.Context) (appdirectory.DirectoryStatus, bool) {
 	status, err := p.directory.Status(ctx)
-	return status, err == nil && status.Preset == p.cfg.Preset && status.State == "active"
+	return status, err == nil && status.State == "active"
 }
 
 func (p *Service) Handler() http.Handler {
@@ -159,6 +164,8 @@ func (p *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /personnel/import", p.addPeople(true))
 	mux.HandleFunc("POST /personnel/{id}/map", p.mapPerson)
 	mux.HandleFunc("POST /personnel/{id}/disable", p.disablePerson)
+	mux.HandleFunc("POST /personnel/{id}/enable", p.enablePerson)
+	mux.HandleFunc("POST /ops/mapping-transition", p.mappingTransition)
 	mux.HandleFunc("POST /relations", p.relation)
 	mux.HandleFunc("POST /activities", p.activity)
 	mux.HandleFunc("GET /activities", p.activities)
@@ -215,4 +222,26 @@ func (p *Service) call(ctx context.Context, path string, in, out any) error {
 		return errors.New("platform refused the application request")
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out)
+}
+
+func (p *Service) subjectTimeZone(ctx context.Context, subject string) *time.Location {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.Issuer+"/v2/application/subjects/"+url.PathEscape(subject), nil)
+	if err != nil {
+		return time.UTC
+	}
+	req.Header.Set("Authorization", "Bearer "+p.cfg.Credential)
+	res, err := p.http.Do(req)
+	if err != nil {
+		return time.UTC
+	}
+	defer res.Body.Close()
+	var out struct {
+		TimeZone string `json:"time_zone"`
+	}
+	if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(&out) == nil && out.TimeZone != "" {
+		if zone, err := time.LoadLocation(out.TimeZone); err == nil {
+			return zone
+		}
+	}
+	return time.UTC
 }

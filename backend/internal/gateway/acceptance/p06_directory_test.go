@@ -37,8 +37,19 @@ type directoryPilot struct {
 func p06Configure(t *testing.T, f m3Fixture, browser *http.Client, reg uuid.UUID, version, preset, permission, local string, duties bool, roots []uuid.UUID, code int) {
 	t.Helper()
 	requestJSON(t, browser, f.s.origin, "POST", "/v1/management/registrations/"+reg.String()+"/directory", "", map[string]any{
-		"preset": preset, "permission": permission, "local_accounts": local, "include_duties": duties, "root_ids": roots, "expected_version": version, "reason": "P06 exact scope approval",
+		"mapping_mode": mappingMode(preset), "permission": permission, "local_accounts": local, "include_duties": duties, "root_ids": roots, "expected_version": version, "reason": "Exact scope approval",
 	}, nil, code)
+}
+
+func mappingMode(preset string) string {
+	switch preset {
+	case directorypilot.Administrative:
+		return appdirectory.CompleteMapping
+	case directorypilot.Production:
+		return appdirectory.PartialMapping
+	default:
+		return preset
+	}
 }
 
 func pilotDatabase(t *testing.T) *sql.DB {
@@ -67,7 +78,7 @@ func p06Pilot(t *testing.T, f m3Fixture, key, preset, permission, local string, 
 	requestJSON(t, f.admin, f.s.origin, "POST", "/v1/management/registrations", "", map[string]any{
 		"base_id": f.owner.Base, "app_key": key, "name": preset, "client_id": key, "audience": "p06-" + key, "redirect_uri": origin + "/callback",
 		"launch_uri":  origin + "/login",
-		"ttl_seconds": 86400, "directory_preset": preset, "reason": "P06 independent business database",
+		"ttl_seconds": 86400, "mapping_mode": mappingMode(preset), "reason": "Independent business database",
 	}, &app, 200)
 	p06Configure(t, f, f.user, app.ID, "1", preset, permission, local, duties, roots, 403)
 	p06Configure(t, f, f.admin, app.ID, "1", preset, permission, local, duties, roots, 200)
@@ -203,7 +214,7 @@ func TestP06DirectoryPilots(t *testing.T) {
 		t.Fatal("snapshot should have an independent epoch and at least three pages")
 	}
 	otherMirror := f.register(t, "p06-other-mirror")
-	p06Configure(t, f, f.admin, otherMirror.ID, "1", "administrative", "mirror", "maintenance", false, []uuid.UUID{peer.owner.Base}, 200)
+	p06Configure(t, f, f.admin, otherMirror.ID, "1", "production", "mirror", "maintenance", false, []uuid.UUID{peer.owner.Base}, 200)
 	reissued := f.lifecycle(t, otherMirror.ID, "", "reissue_application", "2", nil, 200)
 	appCall(t, s, otherMirror.AppCredential, "GET", "/directory/status", nil, nil, 401)
 	appCall(t, s, reissued.AppCredential, "POST", "/directory/snapshots/ack", snap.DirectoryEpoch, nil, 409)
@@ -304,9 +315,10 @@ func TestP06DirectoryPilots(t *testing.T) {
 	}
 	requestJSON(t, attendee, admin.origin, "POST", "/activities", "", map[string]any{"organization_id": a, "detail": "P06 historical attendance"}, nil, 201)
 	p06PilotQuickLogin(t, s, admin, staff.browser, preconfigured)
-	for _, path := range []string{"/personnel", "/personnel/import", "/relations", "/organizations"} {
-		requestJSON(t, adminOps, admin.origin, "POST", path, "", map[string]any{}, nil, 403)
-	}
+	requestJSON(t, adminOps, admin.origin, "POST", "/personnel", "", map[string]string{"display_name": "Unmapped person"}, nil, 403)
+	requestJSON(t, adminOps, admin.origin, "POST", "/personnel/import", "", map[string]any{
+		"people": []map[string]string{{"display_name": "Unmapped person"}},
+	}, nil, 403)
 	requestJSON(t, adminOps, admin.origin, "POST", "/activities", "", map[string]any{"organization_id": a, "detail": "Maintenance cannot record attendance"}, nil, 403)
 
 	who := appdirectory.Identity{Issuer: s.origin, Subject: staff.id.String()}

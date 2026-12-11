@@ -54,6 +54,7 @@ type currentSession struct {
 	person
 	admission *admission
 	digest    [32]byte
+	policy    appdirectory.DirectoryStatus
 }
 
 func (p *Service) cookie(w http.ResponseWriter, part, value string, age int) {
@@ -66,7 +67,10 @@ func (p *Service) cookieName(part string) string {
 	if strings.HasPrefix(p.cfg.Origin, "https://") {
 		prefix = "__Host-" + prefix
 	}
-	return prefix + p.cfg.Preset + "_" + part
+	if p.cfg.Preset == Administrative || p.cfg.Preset == Production {
+		return prefix + p.cfg.Preset + "_" + part
+	}
+	return prefix + p.cfg.Registration.String() + "_" + part
 }
 
 func (p *Service) start(w http.ResponseWriter, r *http.Request) {
@@ -164,41 +168,45 @@ func (p *Service) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Service) mapOIDC(ctx context.Context, a admission) (string, error) {
-	var id string
-	if p.cfg.Preset == Administrative {
-		status, ok := p.activePolicy(ctx)
-		if !ok || !status.Ready || status.Permission != "mirror" {
-			return "", errors.New("directory projection unavailable")
+	status, ok := p.activePolicy(ctx)
+	if !ok {
+		return "", errMappingPolicy
+	}
+	identity := appdirectory.Identity{Issuer: a.Issuer, Subject: a.Subject}
+	var verified appdirectory.PersonStatus
+	if status.Permission != "none" {
+		value, err := p.verifyPerson(ctx, status, identity)
+		if err != nil && status.MappingMode == appdirectory.CompleteMapping {
+			return "", err
 		}
-		err := p.db.QueryRowContext(ctx, `SELECT m.id FROM pilot_person m
-			JOIN open_auth_directory_person p ON p.issuer=m.issuer AND p.subject=m.subject
-			JOIN open_auth_directory_state d ON d.registration_id=p.registration_id
-			WHERE p.registration_id=? AND d.epoch=? AND d.active AND p.state='active' AND NOT p.frozen
-			AND m.kind='mapped' AND m.issuer=? AND m.subject=? AND m.enabled`,
-			p.cfg.Registration.String(), status.Epoch.String(), a.Issuer, a.Subject).Scan(&id)
-		return id, err
+		if err == nil {
+			verified = value
+		}
 	}
 	name := a.DisplayName
 	if name == "" {
 		name = "OpenAuth user"
 	}
-	tx, err := p.db.BeginTx(ctx, nil)
+	tx, err := p.businessWrite(ctx, status, false)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO pilot_person (id,kind,display_name,issuer,subject) VALUES (?,'mapped',?,?,?)
-		ON DUPLICATE KEY UPDATE id=id`, uuid.NewString(), name, a.Issuer, a.Subject)
-	if err != nil {
+	if status.MappingMode == appdirectory.PartialMapping || verified.PersonID != uuid.Nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pilot_person (id,kind,display_name,issuer,subject,platform_person_id) VALUES (?,'mapped',?,?,?,?)
+			AS incoming ON DUPLICATE KEY UPDATE platform_person_id=IF(pilot_person.issuer=incoming.issuer AND pilot_person.subject=incoming.subject,
+				COALESCE(pilot_person.platform_person_id,incoming.platform_person_id),pilot_person.platform_person_id)`,
+			uuid.NewString(), name, a.Issuer, a.Subject, platformID(verified.PersonID)); err != nil {
+			return "", err
+		}
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM pilot_person WHERE issuer=? AND subject=? AND kind='mapped' AND enabled
+		AND (? OR platform_person_id IS NOT NULL) AND (? IS NULL OR platform_person_id=?)`, a.Issuer, a.Subject,
+		status.MappingMode == appdirectory.PartialMapping, platformID(verified.PersonID), platformID(verified.PersonID)).Scan(&id); err != nil {
 		return "", err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM pilot_person WHERE issuer=? AND subject=? AND kind='mapped' AND enabled`, a.Issuer, a.Subject).Scan(&id); err != nil {
-		return "", err
-	}
-	if _, ok := p.activePolicy(ctx); !ok {
-		return "", errors.New("production personnel policy unavailable")
-	}
-	return id, tx.Commit()
+	return id, p.commitPolicy(ctx, tx, status, status.Permission == "mirror" && verified.PersonID != uuid.Nil)
 }
 
 func (p *Service) localLogin(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +224,11 @@ func (p *Service) localLogin(w http.ResponseWriter, r *http.Request) {
 		hash = p.dummyHash
 	}
 	verified := bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) == nil
-	allowed := err == nil && verified && (kind == "maintenance" || p.unmappedAllowed(ctx))
+	allowed := false
+	if err == nil && verified {
+		status, ok := p.activePolicy(ctx)
+		allowed = ok && allowsLocalAccess(status, kind)
+	}
 	if allowed {
 		err = p.saveSession(w, r, id, nil, hash)
 		if err == nil {
@@ -235,12 +247,9 @@ func (p *Service) localLogin(w http.ResponseWriter, r *http.Request) {
 	fail(w, 401)
 }
 
-func (p *Service) unmappedAllowed(ctx context.Context) bool {
-	if p.cfg.Preset != Production {
-		return false
-	}
-	state, ok := p.activePolicy(ctx)
-	return ok && state.LocalAccounts == "unmapped"
+func allowsLocalAccess(policy appdirectory.DirectoryStatus, kind string) bool {
+	return kind == "maintenance" && policy.LocalAccounts != "disabled" ||
+		kind == "unmapped" && policy.MappingMode == appdirectory.PartialMapping && policy.LocalAccounts == "unmapped"
 }
 
 func (p *Service) saveSession(w http.ResponseWriter, r *http.Request, id string, granted *admission, localHash []byte) error {
@@ -330,15 +339,23 @@ func (p *Service) current(w http.ResponseWriter, r *http.Request) (currentSessio
 			return current, false
 		}
 		current.admission = &value
-	} else if current.Kind == "unmapped" && !p.unmappedAllowed(ctx) {
-		fail(w, 403)
-		return current, false
+	} else {
+		policy, ok := p.activePolicy(ctx)
+		if !ok || !allowsLocalAccess(policy, current.Kind) {
+			fail(w, 403)
+			return current, false
+		}
+		current.policy = policy
 	}
 	return current, true
 }
 
 func (p *Service) protected(w http.ResponseWriter, r *http.Request) {
 	if current, ok := p.current(w, r); ok {
+		if current.Kind == "maintenance" {
+			fail(w, 403)
+			return
+		}
 		reply(w, 200, current.person)
 	}
 }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -15,9 +17,10 @@ import (
 
 type OrganizationDetail struct {
 	organization.Organization
-	Path      []organization.Organization `json:"path"`
-	InCustody bool                        `json:"in_custody"`
-	Bootstrap *BootstrapProgress          `json:"bootstrap,omitempty"`
+	Path       []organization.Organization `json:"path"`
+	InCustody  bool                        `json:"in_custody"`
+	Bootstrap  *BootstrapProgress          `json:"bootstrap,omitempty"`
+	RosterOpen bool                        `json:"roster_open"`
 }
 
 type BootstrapProgress struct {
@@ -38,7 +41,8 @@ func (p *Service) OrganizationDetail(ctx context.Context, a session.Actor, actin
 		return out, err
 	}
 	out.Organization, out.Path = path[len(path)-1], path
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM organization_custody WHERE org_id=? AND live_slot=1)", target[:]).Scan(&out.InCustody); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT roster_open,EXISTS(SELECT 1 FROM organization_custody WHERE org_id=? AND live_slot=1)
+		FROM organization WHERE id=?`, target[:], target[:]).Scan(&out.RosterOpen, &out.InCustody); err != nil {
 		return out, err
 	}
 	if a.System && out.Kind == "base" {
@@ -130,9 +134,15 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 		return out, err
 	}
 	if len(members) == 0 {
-		return out, authenticator.ErrMissing
+		err := tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.kind,CAST(a.hire_date AS CHAR),`+account.HireDateExempt+`
+			FROM account a WHERE a.id=? AND EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=?)`,
+			id[:], org[:]).Scan(&out.ID, &out.Login, &out.Display, &out.State, &out.Frozen, &out.Version, &out.Kind, &out.HireDate, &out.HireDateExempt)
+		if err != nil {
+			return out, operation.DomainError(err)
+		}
+	} else {
+		out.Member = members[0]
 	}
-	out.Member = members[0]
 	if err := tx.QueryRowContext(ctx, `SELECT home_base_id,IF(state<>'pending','',IF(EXISTS(
 		SELECT 1 FROM email_claim e WHERE e.account_id=account.id AND e.kind='reservation' AND e.expires_at>UTC_TIMESTAMP(6)
 	),'email','in_person')) FROM account WHERE id=?`, id[:]).Scan(&out.Base, &out.ActivationChannel); err != nil {

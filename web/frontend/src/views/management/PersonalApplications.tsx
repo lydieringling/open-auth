@@ -7,6 +7,7 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { write } from '../../api/client';
 import type { PersonalApplication } from '../../api/management';
 import { Failure, Resource } from '../../components/common/Feedback';
@@ -15,33 +16,60 @@ import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import { useResource } from '../../hooks/useResource';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
+import Field from '../../components/forms/Field';
+import { option } from '../../components/forms/managementFields';
+import { useSession } from '../../router/session';
 
 export default function PersonalApplications() {
   const { t } = useTranslation(['navigation', 'management']);
-  const label = useDomainLabel();
+  const { me } = useSession();
   const query = useResource<PersonalApplication[]>('/management/me/applications');
   const title = t('pages.personalApplications');
+  const [base, setBase] = useState('');
+  const bases = new Map(query.data?.map((app) => [app.base_id, app.base_name]));
+  const selected = bases.has(base) ? base : '';
   return (
     <PageContainer title={title} breadcrumbs={[{ title: t('pages.account'), path: '/account' }, { title }]}
       onRefresh={query.reload}>
-      <Resource query={query} loadingShape="fields">{(apps) => apps.length ? (
-        <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))' }}>
-          {apps.map((app) => <Section title={app.name} key={app.id} action={<StatusChip state={app.state} />}>
-            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-              <AppsRounded fontSize="small" color="action" />
-              <Typography variant="body2" color="text.secondary">{t(app.available ? 'management:workspace.useRegistration' : 'management:workspace.unavailableRegistration')}</Typography>
-            </Stack>
-            <Stack spacing={0.75} sx={{ pt: 1, borderTop: 1, borderColor: 'divider', overflowWrap: 'anywhere' }}>
-              {app.base_member && <Typography variant="body2">{t('management:workspace.baseMembershipRule')}</Typography>}
-              {app.base_duty && <Typography variant="body2">{t('management:workspace.baseDutyRule')}</Typography>}
-              {app.sources.map((source) => <Typography key={source.id} variant="body2">{source.organization} · {label(source.kind)}</Typography>)}
-            </Stack>
-            {app.quick_login && <LaunchButton id={app.id} />}
-          </Section>)}
-        </Box>
-      ) : <Alert severity="info">{t('management:workspace.applicationEmpty')}</Alert>}</Resource>
+      <Stack spacing={2}>
+        {me.kind === 'cross_base' && (
+          <Button component={Link} to="/account" variant="outlined" sx={{ alignSelf: 'flex-start' }}>{t('pages.profile')}</Button>
+        )}
+        {bases.size > 1 && <Field select label={t('management:workspace.base')} value={selected}
+          onChange={(event) => setBase(event.target.value)} slotProps={{ select: { displayEmpty: true } }} sx={{ maxWidth: '26rem' }}>
+          {option('', t('management:workspace.allApplicationBases'))}
+          {[...bases].map(([id, name]) => option(id, name))}
+        </Field>}
+        <Resource query={query} loadingShape="fields">{(apps) => apps.length ? (
+          [...bases].filter(([id]) => !selected || selected === id).map(([id, name]) => (
+            <Box component="section" key={id}>
+              <Typography component="h2" variant="h6" sx={{ mb: 1 }}>{name}</Typography>
+              <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))' }}>
+                {apps.filter((app) => app.base_id === id).map((app) => <ApplicationCard key={app.id} app={app} />)}
+              </Box>
+            </Box>
+          ))
+        ) : <Alert severity="info">{t('management:workspace.applicationEmpty')}</Alert>}</Resource>
+      </Stack>
     </PageContainer>
   );
+}
+
+function ApplicationCard({ app }: { app: PersonalApplication }) {
+  const { t } = useTranslation('management');
+  const label = useDomainLabel();
+  return <Section title={app.name} action={<StatusChip state={app.state} />}>
+    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+      <AppsRounded fontSize="small" color="action" />
+      <Typography variant="body2" color="text.secondary">{t(app.available ? 'workspace.useRegistration' : 'workspace.unavailableRegistration')}</Typography>
+    </Stack>
+    <Stack spacing={0.75} sx={{ pt: 1, borderTop: 1, borderColor: 'divider', overflowWrap: 'anywhere' }}>
+      {app.base_member && <Typography variant="body2">{t('workspace.baseMembershipRule')}</Typography>}
+      {app.base_duty && <Typography variant="body2">{t('workspace.baseDutyRule')}</Typography>}
+      {app.sources.map((source) => <Typography key={source.id} variant="body2">{source.organization} · {label(source.kind)}</Typography>)}
+    </Stack>
+    {app.quick_login && <LaunchButton id={app.id} />}
+  </Section>;
 }
 
 function LaunchButton({ id }: { id: string }) {

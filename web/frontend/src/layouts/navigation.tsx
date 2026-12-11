@@ -30,11 +30,16 @@ export interface NavigationGroup {
 
 const pageKeys = {
   '/': 'pages.overview',
-  '/onboarding': 'pages.onboarding',
-  '/onboarding/guide': 'pages.guide',
-  '/onboarding/protocol': 'pages.protocol',
+  '/manual': 'pages.manual',
+  '/manual/identity': 'pages.manualIdentity',
+  '/manual/organization': 'pages.manualOrganization',
+  '/manual/applications': 'pages.manualApplications',
+  '/manual/integration': 'pages.manualIntegration',
+  '/manual/integration/guide': 'pages.guide',
+  '/manual/integration/protocol': 'pages.protocol',
   '/register': 'pages.register',
   '/account': 'pages.profile',
+  '/account/audit': 'pages.personalAudit',
   '/account/requests': 'pages.personalRequests',
   '/account/organizations': 'pages.browseOrganizations',
   '/account/applications': 'pages.personalApplications',
@@ -57,10 +62,14 @@ function item(path: keyof typeof pageKeys, icon: ReactNode, children?: Navigatio
 
 const publicItems = [
   item('/', <HomeRounded />),
-  item('/onboarding', <LayersRounded />, [
-    item('/onboarding', <ListAltRounded />),
-    item('/onboarding/guide', <DescriptionRounded />),
-    item('/onboarding/protocol', <ArticleRounded />),
+  item('/manual', <LayersRounded />, [
+    item('/manual', <ListAltRounded />),
+    item('/manual/identity', <AccountCircleRounded />),
+    item('/manual/organization', <AccountTreeRounded />),
+    item('/manual/applications', <AppsRounded />),
+    item('/manual/integration', <DescriptionRounded />),
+    item('/manual/integration/guide', <ArticleRounded />),
+    item('/manual/integration/protocol', <ArticleRounded />),
   ]),
 ];
 
@@ -75,7 +84,9 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
     id: 'personal',
     items: [
       item('/account', <AccountCircleRounded />),
-      ...(me.system_admin ? [item('/system', <AdminPanelSettingsOutlined />)] : [
+      item('/account/audit', <ReceiptLongOutlined />),
+      ...(me.system_admin ? [item('/system', <AdminPanelSettingsOutlined />)] : me.kind === 'cross_base' ?
+        [item('/account/applications', <AppsRounded />)] : [
         item('/account/requests', <FactCheckRounded />),
         item('/account/organizations', <AccountTreeRounded />),
         item('/account/applications', <AppsRounded />),

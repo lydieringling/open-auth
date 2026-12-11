@@ -10,6 +10,7 @@ import (
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -207,9 +208,17 @@ func (p *Service) RequestMembership(ctx context.Context, a session.Actor, key st
 			if in.Kind == "assign_child" && s.side == "source" {
 				continue
 			}
-			if err := enqueueNotification(ctx, tx, id, 1, "approval", s.side, ""); err != nil {
+			if err := enqueueNotification(ctx, tx, id, op, 1, "approval", s.side, ""); err != nil {
 				return operation.Result{}, err
 			}
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org, Approval: id, Silent: true}
+		change := memberactivity.Change{Category: "approval", Action: "request_membership", Result: "pending", Label: in.Kind}
+		if in.Kind == "assign_child" {
+			change.Decision, change.Side = "approve", "source"
+		}
+		if err := recordApproval(ctx, tx, log, subject, a.ID, change); err != nil {
+			return operation.Result{}, err
 		}
 		return operation.Result{ID: id, State: "pending"}, operation.Audit(ctx, tx, a.ID, in.Org, subject, uuid.Nil, op, "request_membership", in.Reason)
 	})
@@ -290,6 +299,7 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 			return operation.Result{}, authenticator.ErrConflict
 		}
 		result := operation.Result{ID: id, State: "pending"}
+		log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org, Approval: r.id, Silent: true}
 		terminal := ""
 		switch {
 		case r.expired:
@@ -307,7 +317,7 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 			if err != nil {
 				return operation.Result{}, err
 			}
-			if err := enqueueNotification(ctx, tx, r.id, r.version+1, "approval", "system", ""); err != nil {
+			if err := enqueueNotification(ctx, tx, r.id, op, r.version+1, "approval", "system", ""); err != nil {
 				return operation.Result{}, err
 			}
 		default:
@@ -343,7 +353,7 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 					}
 				}
 				if finished && terminal == "" {
-					result, err = p.applyApproval(ctx, tx, a, r, op)
+					result, err = p.applyApproval(ctx, tx, r, log)
 					if err != nil {
 						return operation.Result{}, err
 					}
@@ -358,12 +368,11 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 		}
 		if terminal != "" {
 			result.State = terminal
-			if _, err := tx.ExecContext(ctx, `UPDATE approval_request SET state=?,resolved_at=UTC_TIMESTAMP(6),resolution_code=?,version=version+1 WHERE id=?`,
-				terminal, terminal, id[:]); err != nil {
+			if err := resolveApproval(ctx, tx, r, terminal); err != nil {
 				return operation.Result{}, err
 			}
-			if terminal != "approved" && r.kind == "register" {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='registration' AND request_id=?", r.id[:]); err != nil {
+			if terminal == "approved" && r.kind != "register" {
+				if err := p.Credentials.QueueNotice(ctx, tx, op, r.initiator, "approval_approved"); err != nil {
 					return operation.Result{}, err
 				}
 			}
@@ -373,12 +382,36 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 			if in.Decision == "approve" || in.Decision == "reject" {
 				side = in.Side
 			}
-			if err := enqueueNotification(ctx, tx, r.id, r.version+1, "result", side, result.State); err != nil {
+			if err := enqueueNotification(ctx, tx, r.id, op, r.version+1, "result", side, result.State); err != nil {
 				return operation.Result{}, err
 			}
 		}
+		if r.kind == "register" && terminal == "approved" {
+			if err := tx.QueryRowContext(ctx, "SELECT subject_id FROM approval_request WHERE id=?", r.id[:]).Scan(&r.subject); err != nil {
+				return operation.Result{}, err
+			}
+		}
+		change := memberactivity.Change{Category: "approval", Action: "decide_request", Result: result.State, Label: r.kind}
+		if !r.expired {
+			change.Decision, change.Side = in.Decision, in.Side
+		}
+		if err := recordApproval(ctx, tx, log, r.subject, r.initiator, change); err != nil {
+			return operation.Result{}, err
+		}
 		return result, operation.Audit(ctx, tx, a.ID, in.Org, r.subject, uuid.Nil, op, "decide_request", in.Reason)
 	})
+}
+
+func resolveApproval(ctx context.Context, tx *sql.Tx, r approval, terminal string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE approval_request SET state=?,resolved_at=UTC_TIMESTAMP(6),resolution_code=?,version=version+1 WHERE id=?`,
+		terminal, terminal, r.id[:]); err != nil {
+		return err
+	}
+	if terminal != "approved" && r.kind == "register" {
+		_, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='registration' AND request_id=?", r.id[:])
+		return err
+	}
+	return nil
 }
 
 func validateApprovalActor(ctx context.Context, tx *sql.Tx, s approvalStep) error {
@@ -401,11 +434,16 @@ func validateApprovalActor(ctx context.Context, tx *sql.Tx, s approvalStep) erro
 	return err
 }
 
-func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor, r approval, op uuid.UUID) (operation.Result, error) {
+func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, r approval, log memberactivity.Log) (operation.Result, error) {
 	result := operation.Result{ID: r.id, State: "approved"}
+	op := log.Operation
+	change := organization.MembershipChange{Actor: log.Actor, Operation: op, Source: "approval", Reason: r.kind + " " + r.id.String()}
 	invalid := operation.Result{ID: r.id, State: "invalid"}
 	target, err := organization.Read(ctx, tx, r.target, false)
 	if err != nil {
+		return operation.Result{}, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&change.At); err != nil {
 		return operation.Result{}, err
 	}
 	if r.kind == "bootstrap" {
@@ -428,8 +466,14 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if err := organization.AddDuty(ctx, tx, r.subject, r.base); err != nil {
 			return operation.Result{}, err
 		}
+		if err := recordDuty(ctx, tx, log, r.subject, target.Name, "assigned"); err != nil {
+			return operation.Result{}, err
+		}
 		if r.bootstrapMember {
-			if _, err := organization.AddMember(ctx, tx, r.subject, r.base); err != nil {
+			if _, err := organization.AddMember(ctx, tx, r.subject, r.base, change); err != nil {
+				return operation.Result{}, err
+			}
+			if err := recordMembershipChange(ctx, tx, log, r.subject, target.Name, "joined"); err != nil {
 				return operation.Result{}, err
 			}
 		}
@@ -440,7 +484,8 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 	}
 	if r.kind == "register" {
 		var email string
-		err := tx.QueryRowContext(ctx, "SELECT display_email FROM email_claim WHERE kind='registration' AND request_id=? AND expires_at>UTC_TIMESTAMP(6) FOR UPDATE", r.id[:]).Scan(&email)
+		err := tx.QueryRowContext(ctx, `SELECT display_email FROM email_claim WHERE kind='registration' AND request_id=?
+			AND verified_at IS NOT NULL AND expires_at>UTC_TIMESTAMP(6) FOR UPDATE`, r.id[:]).Scan(&email)
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalid, nil
 		}
@@ -450,14 +495,21 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if _, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='registration' AND request_id=?", r.id[:]); err != nil {
 			return operation.Result{}, err
 		}
-		account, err := p.createAccount(ctx, tx, r.base, NewAccount{Org: r.target, DisplayName: r.name, Email: email})
+		account, err := p.createAccount(ctx, tx, r.base, NewAccount{Org: r.target, DisplayName: r.name, Email: email}, change)
 		if err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := p.Credentials.CreateAction(ctx, tx, session.Actor{}, account.ID, uuid.Nil, uuid.Nil, op, "activate", "email", "", ""); err != nil {
 			return operation.Result{}, err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mail_delivery SET template_key='registration_approved'
+			WHERE operation_id=? AND kind='credential_action'`, op[:]); err != nil {
+			return operation.Result{}, err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE approval_request SET subject_id=? WHERE id=?", account.ID[:], r.id[:]); err != nil {
+			return operation.Result{}, err
+		}
+		if err := p.linkRegistrationActivity(ctx, tx, r, account.ID); err != nil {
 			return operation.Result{}, err
 		}
 		result.Login = account.Login
@@ -506,8 +558,18 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if err := organization.EndDuty(ctx, tx, r.target, r.duty); err != nil {
 			return operation.Result{}, err
 		}
+		if err := recordDuty(ctx, tx, log, r.subject, target.Name, "removed"); err != nil {
+			return operation.Result{}, err
+		}
 	case "transfer", "assign_child", "leave":
-		if err := organization.EndMembership(ctx, tx, r.old); err != nil {
+		if err := organization.EndMembership(ctx, tx, r.old, change); err != nil {
+			return operation.Result{}, err
+		}
+		var name string
+		if err := tx.QueryRowContext(ctx, "SELECT name FROM organization WHERE id=?", former[:]).Scan(&name); err != nil {
+			return operation.Result{}, err
+		}
+		if err := recordMembershipChange(ctx, tx, log, r.subject, name, "left"); err != nil {
 			return operation.Result{}, err
 		}
 	}
@@ -515,12 +577,39 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if _, err := tx.ExecContext(ctx, "UPDATE account SET home_base_id=? WHERE id=? AND home_base_id IS NULL", r.base[:], r.subject[:]); err != nil {
 			return operation.Result{}, err
 		}
-		if _, err := organization.AddMember(ctx, tx, r.subject, r.target); err != nil {
+		if _, err := organization.AddMember(ctx, tx, r.subject, r.target, change); err != nil {
+			return operation.Result{}, err
+		}
+		if err := recordMembershipChange(ctx, tx, log, r.subject, target.Name, "joined"); err != nil {
 			return operation.Result{}, err
 		}
 	}
-	if err := entitlement.PublishAccountChanges(ctx, tx, before, op, r.subject, r.base, apps); err != nil {
+	if err := entitlement.PublishAccountChanges(ctx, tx, before, log, r.subject, r.base, apps); err != nil {
 		return result, err
 	}
 	return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: r.subject, FormerOrganization: former, FormerDuty: r.kind == "resign"})
+}
+
+func recordMembershipChange(ctx context.Context, tx *sql.Tx, log memberactivity.Log, person uuid.UUID, organization, result string) error {
+	return log.Record(ctx, tx, person, memberactivity.Change{Category: "organization", Action: "change_membership", Result: result, Label: organization})
+}
+
+func recordApproval(ctx context.Context, tx *sql.Tx, log memberactivity.Log, subject, initiator uuid.UUID, change memberactivity.Change) error {
+	if err := log.Record(ctx, tx, subject, change); err != nil {
+		return err
+	}
+	if initiator != subject {
+		return log.Record(ctx, tx, initiator, change)
+	}
+	return nil
+}
+
+func (p *Service) linkRegistrationActivity(ctx context.Context, tx *sql.Tx, r approval, person uuid.UUID) error {
+	id := uuid.New()
+	_, err := tx.ExecContext(ctx, `INSERT INTO member_activity
+		(id,operation_id,recipient_id,acting_org_id,approval_id,changes,occurred_at,retain_until)
+		SELECT ?,e.operation_id,?,e.acting_org_id,?,JSON_ARRAY(JSON_OBJECT('category','approval','action','register','result','pending')),
+			e.occurred_at,e.retain_until FROM operation_receipt o JOIN audit_entry e ON e.operation_id=o.operation_id AND e.action='register'
+		WHERE o.operation_name='register' AND o.result_ref=? AND e.retain_until>UTC_TIMESTAMP(6)`, id[:], person[:], r.id[:], r.id.String())
+	return err
 }

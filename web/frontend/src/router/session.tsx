@@ -10,6 +10,7 @@ interface Session {
   actingOrgId?: string;
   emailCode: string;
   reload: () => void;
+  savedTimeZone: (zone: string, version?: string) => void;
 }
 
 type SessionState =
@@ -41,6 +42,7 @@ export function PlatformSession() {
   const current = useResource<Me>('/management/me');
   const emailCode = useMailCode(pathname === '/credentials/email');
   const [expired, setExpired] = useState(false);
+  const [timeZone, setTimeZone] = useState<{ zone: string; version: string; scope: string }>();
   const me = current.data;
   const [selection, setSelection] = useState(readSelection);
   const fromPath = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
@@ -86,10 +88,15 @@ export function PlatformSession() {
     state = {
       status: 'authenticated',
       session: {
-        me,
+        me: timeZone?.scope === me.navigation_scope && BigInt(timeZone.version) > BigInt(me.version)
+          ? { ...me, time_zone: timeZone.zone } : me,
         actingOrgId,
         emailCode,
         reload: current.reload,
+        savedTimeZone: (zone, version) => {
+          if (version) setTimeZone({ zone, version, scope: me.navigation_scope });
+          current.reload();
+        },
       },
     };
   } else if (current.error instanceof ApiError && current.error.status === 401) {

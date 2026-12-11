@@ -4,11 +4,13 @@ import { isRecordId } from './workspaceContext';
 type QueryRules = Record<string, readonly string[] | 'id'>;
 
 const organizationActions = ['rename', 'archive'];
-const memberActions = ['removeMember', 'assign', 'status', 'renameAccount', 'activate', 'reset', 'change'];
+const memberActions = ['removeMember', 'assign', 'status', 'renameAccount', 'activate', 'reset', 'change', 'hireDate'];
 const workDecisions = ['approve', 'reject'];
 const personalDecisions = ['accept', 'withdraw'];
-const audit: QueryRules = { operation: 'id', task: 'id' };
+const audit: QueryRules = { operation: 'id', task: 'id', tab: ['personal'], record: 'id' };
 const fixed: Record<string, QueryRules> = {
+  '/account': { section: ['messages', 'audit'], message: 'id', record: 'id' },
+  '/account/audit': { record: 'id' },
   '/account/requests': { action: ['create'] },
   '/system/accounts': { action: ['create'] },
   '/system/organizations': { action: ['create'], node: 'id' },

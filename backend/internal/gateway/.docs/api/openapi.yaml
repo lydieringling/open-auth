@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OpenAuth
-  version: 0.6.1
+  version: 0.8.0
   description: 平台接口、OpenID Connect 及 v2 应用接入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
@@ -259,7 +259,7 @@ paths:
   /platform/login:
     get:
       summary: "发起有状态的平台登录"
-      description: OIDC 授权可复用符合平台登录条件的 SSO 会话。遇到跨基地账号的现有会话时显示登录表单。
+      description: OIDC 授权可复用有效 SSO。跨基地账号建立受限平台会话，默认返回我的应用。
       parameters:
         - { $ref: '#/components/parameters/PlatformLoginReturn' }
       responses:
@@ -303,7 +303,8 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/me:
     get:
-      summary: "读取当前账号、成员关系和职责"
+      summary: "读取当前账号、时区、成员关系和职责"
+      description: 跨基地会话的成员关系和职责为空。
       security: [{"PlatformCookie": []}]
       responses:
         '200': {"description": "查询结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagementProfile"}}}}
@@ -345,10 +346,104 @@ paths:
           description: 基地至目标的有序路径
           content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DirectoryNode' } } } }
         default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/directory/{id}/open-members:
+    get:
+      summary: 分页读取向本基地成员开放的直属显示名
+      description: 每页复核名单可见性、同基地和查看者的有效直属关系。响应禁止缓存。
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }, { $ref: '#/components/parameters/PageCursor' }]
+      responses:
+        '200':
+          description: 开放名单的一页
+          content: { application/json: { schema: { $ref: '#/components/schemas/OpenRosterPage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/organizations/{id}/roster-visibility:
+    post:
+      summary: 设置当前履职组织的直属名单可见性
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RosterVisibilityWrite' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/organizations/{id}/roster-check:
+    post:
+      summary: 按组织范围和业务基准日核对名册样本
+      description: 使用业务时区中基准日的首个有效时刻进行核对。整日跳过时拒绝该日期。
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RosterCheckInput' } } }
+      responses:
+        '200':
+          description: 名册差异及一基行号
+          content: { application/json: { schema: { $ref: '#/components/schemas/RosterCheckResult' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/organizations/{id}/positions:
+    get:
+      summary: 读取履职组织所属基地的职位字典
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      responses:
+        '200':
+          description: 职位词条与维护权限
+          content: { application/json: { schema: { $ref: '#/components/schemas/PositionCatalog' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+    post:
+      summary: 在指定基地新增、更名或启停职位词条
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PositionWrite' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/memberships/{id}/position:
+    post:
+      summary: 为当前履职组织的指定直属关系设置或结束职位标签
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MemberPositionWrite' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/memberships/history:
+    post:
+      summary: 补录已结束的直属关系或修订已知有效期
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MembershipHistoryWrite' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/accounts/{id}/membership-history:
+    get:
+      summary: 读取管理范围内的直属关系修订与标签历史
+      description: at 指定绝对时刻，on 与 time_zone 指定业务日的首个有效时刻。整日跳过时拒绝该日期。省略时间条件时查询全部关系。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObjectID' }
+        - { $ref: '#/components/parameters/ActingOrg' }
+        - { name: at, in: query, schema: { type: string, format: date-time } }
+        - { name: 'on', in: query, schema: { type: string, format: date } }
+        - { name: time_zone, in: query, schema: { $ref: '#/components/schemas/TimeZone' } }
+      responses:
+        '200':
+          description: 有权读取的关系、修订及职位赋值
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/RosterRelationship' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/me/applications:
     get:
       summary: 读取本人应用资格和登记可用性
-      description: 依据当前基地的身份规则及有效组织或个人使用来源返回资格。登记、凭证、计划注销和客户端状态决定 available。有可用启动配置时 quick_login 为 true。
+      description: 标准账号按当前基地及授权来源返回资格。跨基地账号返回各基地当前可用的登记及基地摘要。有可用启动配置时 quick_login 为 true。
       security: [{ PlatformCookie: [] }]
       responses:
         '200':
@@ -463,7 +558,7 @@ paths:
         default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/messages:
     get:
-      summary: 分页列出本人有权查看的消息
+      summary: 分页列出标准会话本人有权查看的消息
       security: [{ PlatformCookie: [] }]
       parameters:
         - { name: unread, in: query, schema: { type: string, const: 'true' } }
@@ -548,6 +643,8 @@ paths:
         - { $ref: '#/components/parameters/MemberState' }
         - { $ref: '#/components/parameters/MemberFrozen' }
         - { $ref: '#/components/parameters/MemberKind' }
+        - { $ref: '#/components/parameters/HireFrom' }
+        - { $ref: '#/components/parameters/HireTo' }
     post:
       summary: "创建待激活账号"
       description: "kind 默认为 standard。仅系统管理员可创建 cross_base 账号，acting_org_id 应缺省或为全零，email 应缺省或为空。"
@@ -574,6 +671,8 @@ paths:
         - { $ref: '#/components/parameters/MemberState' }
         - { $ref: '#/components/parameters/MemberFrozen' }
         - { $ref: '#/components/parameters/MemberKind' }
+        - { $ref: '#/components/parameters/HireFrom' }
+        - { $ref: '#/components/parameters/HireTo' }
         - { $ref: '#/components/parameters/PageCursor' }
       responses:
         '200':
@@ -664,7 +763,7 @@ paths:
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "directory_preset", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "directory_preset": {"$ref": "#/components/schemas/DirectoryPreset"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "mapping_mode", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "mapping_mode": {"$ref": "#/components/schemas/MappingMode"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -805,6 +904,7 @@ paths:
   /v1/management/accounts/{id}/status:
     post:
       summary: "冻结、解冻、停用或恢复"
+      description: 实际解冻或重新启用时为本人生成一条状态变更消息。同次新增冻结或停用时免发站内通知。实际变更均写入本人审计。
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
@@ -835,6 +935,30 @@ paths:
         '404': {"$ref": "#/components/responses/BusinessError"}
         '409': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/accounts/{id}/hire-date:
+    post:
+      summary: 有权上级修改成员入职日期
+      description: 复核当前管理范围及账号版本。纯日期使用固定 UTC+08:00 的成立日作为普通账号默认值。可豁免账号提交 null 清空。仅修订日期时，原有效激活、重置和代办改绑行动仍可核销一次。
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hire_date, expected_version, reason]
+              properties:
+                acting_org_id: { type: string, format: uuid }
+                hire_date: { $ref: '#/components/schemas/HireDate' }
+                expected_version: { $ref: '#/components/schemas/Sequence' }
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: 已提交或已取得原操作回执
+          content: { application/json: { schema: { $ref: '#/components/schemas/OperationResult' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/accounts/{id}/credential-actions:
     post:
       summary: "发起激活或重置行动"
@@ -855,11 +979,11 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/me/profile:
     post:
-      summary: "更新本人显示名或联系电话"
+      summary: "同一次更新本人显示名、联系电话及所选账户时区"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version"], "properties": {"display_name": {"type": "string"}, "phone": {"type": "string"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version"], "properties": {"display_name": {"type": "string"}, "phone": {"type": "string"}, "time_zone": {"$ref": "#/components/schemas/TimeZone", "description": "省略时沿用已保存的时区"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -1234,7 +1358,77 @@ paths:
           headers: { ETag: { schema: { type: string } } }
           content:
             application/json:
-              schema: { type: object, required: [display_name, phone, has_avatar, version], properties: { display_name: { type: string }, phone: { type: [string, 'null'] }, has_avatar: { type: boolean }, version: { $ref: '#/components/schemas/Sequence' } } }
+              schema: { type: object, required: [display_name, phone, has_avatar, version, time_zone, hire_date], properties: { display_name: { type: string }, phone: { type: [string, 'null'] }, has_avatar: { type: boolean }, version: { $ref: '#/components/schemas/Sequence' }, time_zone: { $ref: '#/components/schemas/TimeZone' }, hire_date: { $ref: '#/components/schemas/HireDate' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/audit:
+    get:
+      summary: 查询本人可读的审计记录
+      description: 标准和跨基地平台会话均可使用。主体由当前账号决定，游标绑定本人及时间和类别筛选。保留期内按发生时间倒序读取。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/MemberActivityCategory' } }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: 含起始时间 }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: 含结束时间 }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 本人审计分页
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MemberAuditEntry' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/audit/{id}:
+    get:
+      summary: 读取本人审计详情
+      description: 其他账号的记录、已过保留期记录及未知记录返回 404。
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      responses:
+        '200':
+          description: 本人可见操作、结果和字段差异
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberAuditEntry' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/messages:
+    get:
+      summary: 分页读取本人消息，包括跨基地会话
+      description: 跨基地会话仅可读取其个人变更消息。审批消息沿用参与人和当前职责校验。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: unread, in: query, schema: { type: string, const: 'true' } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 本人可见消息
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PlatformMessage' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/messages/unread:
+    get:
+      summary: 统计本人可见消息的未读数
+      security: [{ PlatformCookie: [] }]
+      responses:
+        '200':
+          description: 当前可见未读数
+          content: { application/json: { schema: { type: object, required: [unread], properties: { unread: { type: integer, minimum: 0 } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/messages/{id}:
+    get:
+      summary: 读取一条本人可见消息
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      responses:
+        '200':
+          description: 本人消息详情
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformMessage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/messages/{id}/read:
+    post:
+      summary: 标记一条本人消息为已读
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false } } } }
+      responses:
+        '200':
+          description: 含首次 read_at 的本人消息
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformMessage' } } }
         default: { $ref: '#/components/responses/BusinessError' }
   /v1/profile/display-name:
     patch:
@@ -1259,6 +1453,25 @@ paths:
         content:
           application/json:
             schema: { type: object, additionalProperties: false, required: [phone, expected_version], properties: { phone: { type: [string, 'null'], maxLength: 32 }, expected_version: { $ref: '#/components/schemas/Sequence' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/profile/time-zone:
+    patch:
+      summary: 更新本人账户时区
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [time_zone, expected_version]
+              properties:
+                time_zone: { $ref: '#/components/schemas/TimeZone' }
+                expected_version: { $ref: '#/components/schemas/Sequence' }
       responses:
         '200': { $ref: '#/components/responses/Operation' }
         default: { $ref: '#/components/responses/BusinessError' }
@@ -1426,7 +1639,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryAdministration' } } }
         default: { $ref: '#/components/responses/BusinessError' }
     post:
-      summary: 系统管理员按登记版本配置预设和目录授权
+      summary: 系统管理员按配置版本设置人员映射模式和目录授权
       security: [{ PlatformCookie: [], CSRFHeader: [] }]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
@@ -1446,7 +1659,7 @@ paths:
         default: { $ref: '#/components/responses/BusinessError' }
   /v2/application/directory/lookup:
     post:
-      summary: 获准生产类登记按已知签发者和主体精确核验
+      summary: 获准精确核验的登记按签发者和主体查询人员
       description: 范围外和不存在的主体均返回 404。
       security: [{ ApplicationCredential: [] }]
       requestBody:
@@ -1458,9 +1671,19 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPersonStatus' } } }
         '404': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/mapping-review:
+    post:
+      summary: 确认或撤回从部分映射切换所需的业务清点
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MappingReview' } } }
+      responses:
+        '200': { description: 已记录或撤回当前版本的清点, content: { application/json: { schema: { $ref: '#/components/schemas/MappingReview' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v2/application/directory/snapshots:
     post:
-      summary: 按当前目录代次创建或恢复行政类目录快照
+      summary: 在镜像授权范围内按当前代次创建或恢复目录快照
       security: [{ ApplicationCredential: [] }]
       requestBody: { $ref: '#/components/requestBodies/DirectoryEpoch' }
       responses:
@@ -1471,7 +1694,7 @@ paths:
         default: { $ref: '#/components/responses/BusinessError' }
   /v2/application/directory/snapshots/page:
     post:
-      summary: 读取行政类快照中已连续交付或紧接当前进度的一页
+      summary: 读取镜像快照中已连续交付或紧接当前进度的一页
       description: 消费者逐页持久化后，可在同一有效快照代次从首个未持久化页接续。
       security: [{ ApplicationCredential: [] }]
       requestBody:
@@ -1496,7 +1719,7 @@ paths:
         default: { $ref: '#/components/responses/BusinessError' }
   /v2/application/directory/events/pull:
     post:
-      summary: 从共享确认位置获取行政类目录的连续可见变更组
+      summary: 从共享确认位置获取镜像范围内连续可见的变更组
       security: [{ ApplicationCredential: [] }]
       requestBody: { $ref: '#/components/requestBodies/DirectoryEpoch' }
       responses:
@@ -1529,7 +1752,7 @@ components:
       name: return
       in: query
       description: 同源控制台页面白名单，包括个人、组织、系统工作区的详情及旧入口。按页面校验 UUID、审批侧和查询字段，登录完成后重新核验记录权限。
-      schema: { type: string, minLength: 1, maxLength: 1024, default: /account }
+      schema: { type: string, minLength: 1, maxLength: 1024 }
     ObjectID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     ActingOrg: { name: acting_org_id, in: query, schema: { type: string, format: uuid } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: '^[A-Za-z0-9._-]{8,128}$' } }
@@ -1542,6 +1765,8 @@ components:
     MemberState: { name: state, in: query, schema: { enum: [pending, active, disabled] } }
     MemberFrozen: { name: frozen, in: query, schema: { type: string, enum: ['true', 'false'] } }
     MemberKind: { name: kind, in: query, description: 仅全局系统账号列表与导出支持, schema: { $ref: '#/components/schemas/AccountKind' } }
+    HireFrom: { name: hire_from, in: query, description: 含入职日期下界, schema: { type: string, format: date } }
+    HireTo: { name: hire_to, in: query, description: 含入职日期上界, schema: { type: string, format: date } }
     PageCursor: { name: cursor, in: query, schema: { type: string } }
     OrganizationSearch: { name: q, in: query, description: 组织名称、祖先路径或组织 ID, schema: { type: string, maxLength: 650 } }
     PageLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
@@ -1571,24 +1796,181 @@ components:
         name: { type: string }
         ancestor_path: { type: string }
         ambiguous: { type: boolean, description: 同一可见路径存在重名选项，应显示组织 ID }
-    DirectoryPreset: { type: string, enum: [administrative, production] }
+    TimeZone: { type: string, minLength: 1, maxLength: 64, description: IANA 时区标识，默认值 Etc/GMT-8 }
+    OpenRosterPage:
+      type: object
+      required: [data]
+      properties:
+        next_cursor: { type: string }
+        data:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [display_name]
+            properties: { display_name: { type: string } }
+    RosterVisibilityWrite:
+      type: object
+      additionalProperties: false
+      required: [roster_open, expected_version, reason]
+      properties:
+        roster_open: { type: boolean }
+        expected_version: { $ref: '#/components/schemas/Sequence' }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    RosterCheckInput:
+      type: object
+      additionalProperties: false
+      required: [as_of, time_zone, source, people]
+      properties:
+        as_of: { type: string, format: date }
+        time_zone: { $ref: '#/components/schemas/TimeZone' }
+        source: { type: string, minLength: 1, maxLength: 160 }
+        people:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_person_id, display_name, organization_id]
+            properties:
+              source_person_id: { type: string }
+              display_name: { type: string }
+              organization_id: { type: string, format: uuid }
+              account_id: { type: string, format: uuid, description: 已人工确认的账号标识，省略时返回待确认 }
+    RosterCheckResult:
+      type: object
+      required: [as_of, time_zone, source, rows, issues]
+      properties:
+        as_of: { type: string, format: date }
+        time_zone: { $ref: '#/components/schemas/TimeZone' }
+        source: { type: string }
+        rows: { type: integer }
+        issues:
+          type: array
+          items:
+            type: object
+            required: [row, code]
+            properties:
+              row: { type: integer, minimum: 1 }
+              code: { enum: [invalid_row, same_display_name, duplicate_relationship, account_mapping_conflict, unknown_organization, account_requires_confirmation, account_outside_scope, relationship_difference] }
+    PositionEntry:
+      type: object
+      required: [id, code, name, enabled, version]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        version: { $ref: '#/components/schemas/Sequence' }
+    PositionCatalog:
+      type: object
+      required: [entries, can_edit]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/PositionEntry' } }
+        can_edit: { type: boolean }
+    PositionWrite:
+      type: object
+      additionalProperties: false
+      required: [name, enabled, reason]
+      properties:
+        position_id: { type: string, format: uuid, description: 缺省或全零为新增 }
+        code: { type: string, maxLength: 32, description: 新增时提交稳定编码 }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        enabled: { type: boolean }
+        expected_version: { $ref: '#/components/schemas/Sequence', description: 更新时必填 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    MemberPositionWrite:
+      type: object
+      additionalProperties: false
+      required: [acting_org_id, expected_version, reason]
+      properties:
+        acting_org_id: { type: string, format: uuid }
+        position_id: { type: string, format: uuid, description: 缺省或全零表示结束当前标签 }
+        expected_version: { $ref: '#/components/schemas/Sequence' }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    MembershipHistoryWrite:
+      type: object
+      additionalProperties: false
+      required: [acting_org_id, account_id, valid_from, reason]
+      properties:
+        acting_org_id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid, description: 缺省或全零为补录 }
+        expected_version: { $ref: '#/components/schemas/Sequence', description: 修订时必填 }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: [string, 'null'], format: date-time }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    RosterRelationship:
+      type: object
+      required: [id, organization_id, organization, current, position_version, revisions, positions]
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        organization: { type: string }
+        current: { type: boolean }
+        position_version: { $ref: '#/components/schemas/Sequence' }
+        revisions: { type: array, items: { $ref: '#/components/schemas/MembershipRevision' } }
+        positions: { type: array, items: { $ref: '#/components/schemas/PositionAssignmentHistory' } }
+    MembershipRevision:
+      type: object
+      required: [version, valid_from, recorded_at, source, reason]
+      properties:
+        version: { $ref: '#/components/schemas/Sequence' }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        source: { enum: [baseline, account, administrative, approval, correction, backfill] }
+        reason: { type: string }
+    PositionAssignmentHistory:
+      type: object
+      required: [id, position_id, code, name, assigned_name, enabled, valid_from, recorded_at, actor_id, operation_id, source, reason, version]
+      properties:
+        id: { type: string, format: uuid }
+        position_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        assigned_name: { type: string }
+        enabled: { type: boolean }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        source: { const: administrative }
+        reason: { type: string }
+        version: { $ref: '#/components/schemas/Sequence' }
+        end_recorded_at: { type: string, format: date-time }
+        end_actor_id: { type: string, format: uuid }
+        end_operation_id: { type: string, format: uuid }
+        end_source: { enum: [administrative, approval] }
+        end_reason: { type: string }
+    MappingMode: { type: string, enum: [complete, partial] }
+    MappingReview:
+      type: object
+      additionalProperties: false
+      required: [scope_version, prepared]
+      properties:
+        scope_version: { $ref: '#/components/schemas/Sequence' }
+        prepared: { type: boolean, description: 写入暂停并排空后确认当前启用名册均有经核验映射 }
     DirectoryPermission: { type: string, enum: [none, mirror, lookup] }
     DirectoryLocalAccounts: { type: string, enum: [disabled, maintenance, unmapped] }
     DirectoryConfiguration:
       type: object
       additionalProperties: false
-      required: [preset, permission, local_accounts, expected_version, reason]
-      oneOf:
-        - properties:
-            preset: { const: administrative }
-            permission: { enum: [none, mirror] }
-            local_accounts: { const: maintenance }
-        - properties:
-            preset: { const: production }
-            permission: { enum: [none, lookup] }
-            local_accounts: { enum: [disabled, unmapped] }
+      required: [mapping_mode, permission, local_accounts, expected_version, reason]
+      allOf:
+        - if: { properties: { mapping_mode: { const: complete } } }
+          then: { properties: { local_accounts: { enum: [disabled, maintenance] } } }
+        - if: { properties: { permission: { const: none } } }
+          then: { properties: { root_ids: { maxItems: 0 }, include_positions: { const: false }, include_hire_date: { const: false } } }
+        - if: { properties: { permission: { enum: [none, lookup] } } }
+          then: { properties: { include_duties: { const: false } } }
       properties:
-        preset: { $ref: '#/components/schemas/DirectoryPreset' }
+        mapping_mode: { $ref: '#/components/schemas/MappingMode' }
         permission: { $ref: '#/components/schemas/DirectoryPermission' }
         local_accounts: { $ref: '#/components/schemas/DirectoryLocalAccounts' }
         root_ids:
@@ -1598,13 +1980,15 @@ components:
           items: { type: string, format: uuid }
           description: 启用时省略或传空列表默认采用登记归属基地，跨基地根需逐项批准
         include_duties: { type: boolean, default: false, description: 仅 mirror 授权支持 }
+        include_positions: { type: boolean, default: false, description: mirror 和 lookup 可按范围读取职位标签 }
+        include_hire_date: { type: boolean, default: false, description: 独立授权 mirror 或 lookup 在现有人员范围读取入职日期 }
         expected_version: { $ref: '#/components/schemas/Sequence' }
         reason: { type: string, minLength: 1, maxLength: 1000 }
     DirectoryStatus:
       type: object
-      required: [preset, permission, local_accounts, registration_id, registration_state, scope_version, epoch, recovery_generation, ready, acked_seq, delivered_seq]
+      required: [mapping_mode, permission, local_accounts, registration_id, registration_state, scope_version, epoch, recovery_generation, ready, acked_seq, delivered_seq]
       properties:
-        preset: { type: string, enum: [administrative, production, legacy], description: legacy 是已注销登记在管理读取中的历史标记 }
+        mapping_mode: { type: string, enum: [complete, partial, legacy], description: legacy 是已注销登记在管理读取中的历史标记 }
         permission: { $ref: '#/components/schemas/DirectoryPermission' }
         local_accounts: { $ref: '#/components/schemas/DirectoryLocalAccounts' }
         registration_id: { type: string, format: uuid }
@@ -1620,10 +2004,13 @@ components:
       allOf:
         - { $ref: '#/components/schemas/DirectoryStatus' }
         - type: object
-          required: [root_ids, include_duties, source_ack, source_pending, lag_seconds]
+          required: [root_ids, include_duties, include_positions, include_hire_date, mapping_ready, source_ack, source_pending, lag_seconds]
           properties:
             root_ids: { type: array, items: { type: string, format: uuid } }
             include_duties: { type: boolean }
+            include_positions: { type: boolean }
+            include_hire_date: { type: boolean }
+            mapping_ready: { type: boolean, description: 当前部分映射版本已有有效的业务清点确认 }
             snapshot_watermark: { $ref: '#/components/schemas/Sequence' }
             source_ack: { $ref: '#/components/schemas/Sequence' }
             source_pending: { $ref: '#/components/schemas/Sequence' }
@@ -1637,12 +2024,17 @@ components:
         sub: { type: string, minLength: 1, maxLength: 255 }
     DirectoryPersonStatus:
       type: object
-      required: [iss, sub, state, frozen]
+      required: [iss, sub, person_id, state, frozen]
       properties:
         iss: { type: string }
         sub: { type: string }
+        person_id: { type: string, format: uuid }
         state: { type: string, enum: [pending, active, disabled] }
         frozen: { type: boolean }
+        hire_date:
+          $ref: '#/components/schemas/HireDate'
+          description: 获准时返回日期或 null。权限关闭时省略字段。
+        relations: { type: array, items: { $ref: '#/components/schemas/DirectoryRelation' } }
     DirectoryPerson:
       allOf:
         - { $ref: '#/components/schemas/DirectoryPersonStatus' }
@@ -1666,6 +2058,15 @@ components:
         id: { type: string, format: uuid }
         organization_id: { type: string, format: uuid }
         kind: { type: string, enum: [membership, duty] }
+        valid_from: { type: string, format: date-time }
+        position:
+          type: object
+          required: [code, name, valid_from, version]
+          properties:
+            code: { type: string }
+            name: { type: string }
+            valid_from: { type: string, format: date-time }
+            version: { $ref: '#/components/schemas/Sequence' }
     DirectorySnapshotItem:
       oneOf:
         - type: object
@@ -1694,7 +2095,7 @@ components:
       required: [epoch, watermark, page_count, expires_at]
       properties:
         epoch: { type: string, format: uuid }
-        watermark: { const: '0' }
+        watermark: { $ref: '#/components/schemas/Sequence' }
         page_count: { type: integer, minimum: 0 }
         expires_at: { type: string, format: date-time }
     DirectoryPageRequest:
@@ -1766,20 +2167,51 @@ components:
         channel: { enum: [email, in_person] }
         mail_state: { enum: [pending, sent, cancelled, failed] }
         action_expires_at: { type: string, format: date-time }
+    HireDate: { type: [string, 'null'], format: date, description: YYYY-MM-DD 纯日期，null 表示无标签 }
+    MemberActivityCategory: { type: string, enum: [identity, credential, organization, permission, approval, status] }
+    MemberActivityChange:
+      type: object
+      required: [category, action, result]
+      properties:
+        category: { $ref: '#/components/schemas/MemberActivityCategory' }
+        action: { type: string }
+        result: { type: string }
+        label: { type: string }
+        registration_id: { type: string, format: uuid, description: 应用授权和可用状态变更使用的稳定登记标识。历史摘要可能省略。 }
+        decision: { enum: [approve, reject, accept, withdraw] }
+        side: { enum: [source, target, superior, system] }
+        before: { type: string, description: 本人可见的变更前值。邮箱遮罩。 }
+        after: { type: string, description: 本人可见的变更后值。邮箱遮罩。 }
+    MemberAuditEntry:
+      type: object
+      required: [id, occurred_at, changes]
+      properties:
+        id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        actor_name: { type: string }
+        acting_org_id: { type: string, format: uuid }
+        acting_org_name: { type: string }
+        approval_id: { type: string, format: uuid }
+        changes: { type: array, minItems: 1, items: { $ref: '#/components/schemas/MemberActivityChange' } }
     PlatformMessage:
       type: object
       required: [id, request_id, kind, request_kind, organization, step_org_id, created_at]
       properties:
         id: { type: string, format: uuid }
         request_id: { type: string, format: uuid }
-        kind: { enum: [approval, invitation, result] }
-        request_kind: { enum: [register, join, transfer, assign_child, leave, resign, bootstrap] }
+        kind: { enum: [approval, invitation, result, member_change] }
+        request_kind: { enum: ['', register, join, transfer, assign_child, leave, resign, bootstrap] }
         organization: { type: string }
         side: { enum: [source, target, superior, system] }
         step_org_id: { type: string, format: uuid }
         result_state: { enum: [pending, approved, rejected, withdrawn, expired, invalid] }
         created_at: { type: string, format: date-time }
         read_at: { type: string, format: date-time }
+        activity_id: { type: string, format: uuid, description: 个人变更或审批影响的本人审计记录标识 }
+        changes: { type: array, minItems: 1, items: { $ref: '#/components/schemas/MemberActivityChange' } }
+      if: { properties: { kind: { const: member_change } } }
+      then: { required: [activity_id, changes] }
     Branding:
       type: object
       required: [name, has_logo, branding_version]
@@ -1840,6 +2272,7 @@ components:
         eligibility: { type: boolean }
         instant_cutoff: { $ref: '#/components/schemas/Sequence' }
         display_name: { type: string }
+        time_zone: { $ref: '#/components/schemas/TimeZone', description: 仅有字段授权且当前可用的已准入主体返回 }
     ApplicationEvent:
       type: object
       required: [schema_version, event_id, registration_id, stream_epoch, seq, type, committed_at, scope]
@@ -1884,6 +2317,7 @@ components:
         launch_uri: { $ref: '#/components/schemas/LaunchURI' }
         ttl_seconds: { type: integer, minimum: 1, maximum: 4294967295 }
         sync_display_name: { type: boolean }
+        sync_time_zone: { type: boolean }
         close_at: { type: string, format: date-time }
     AuditEntry:
       type: object
@@ -1944,17 +2378,18 @@ components:
                   state: { type: string }
                   attempts: { type: integer, minimum: 0 }
                   last_error_code: { type: string }
-    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "navigation_scope": {"type": "string", "description": "会话内导航存储命名空间"}, "kind": {"$ref": "#/components/schemas/AccountKind"}, "login_alias": {"type": "string"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
+    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "navigation_scope": {"type": "string", "description": "会话内导航存储命名空间"}, "time_zone": {"$ref": "#/components/schemas/TimeZone"}, "kind": {"$ref": "#/components/schemas/AccountKind"}, "login_alias": {"type": "string"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
     Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "ancestor_path": {"type": "string"}, "name": {"type": "string"}}}
     Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
     OrganizationDetail:
       allOf:
         - { $ref: '#/components/schemas/Organization' }
         - type: object
-          required: [path, in_custody]
+          required: [path, in_custody, roster_open]
           properties:
             path: { type: array, items: { $ref: '#/components/schemas/Organization' } }
             in_custody: { type: boolean }
+            roster_open: { type: boolean }
             bootstrap:
               type: object
               required: [id, state]
@@ -1966,9 +2401,10 @@ components:
       allOf:
         - { $ref: '#/components/schemas/Organization' }
         - type: object
-          required: [has_children]
+          required: [has_children, roster_open]
           properties:
             has_children: { type: boolean }
+            roster_open: { type: boolean }
     DirectoryPage:
       type: object
       required: [data]
@@ -1976,7 +2412,7 @@ components:
         data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/DirectoryNode' } }
         next_cursor: { type: string }
     AccountKind: {type: string, enum: [standard, cross_base]}
-    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "login_alias": {"type": "string"}, "phone": {"type": "string"}, "email": {"type": "string"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"$ref": "#/components/schemas/AccountKind"}}}
+    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "login_alias": {"type": "string"}, "phone": {"type": "string"}, "email": {"type": "string"}, "membership_id": {"type": "string", "format": "uuid"}, "in_roster": {"type": "boolean"}, "position_name": {"type": "string"}, "kind": {"$ref": "#/components/schemas/AccountKind"}, "hire_date": {"$ref": "#/components/schemas/HireDate"}, "hire_date_exempt": {"type": "boolean"}}}
     MemberDetail:
       allOf:
         - { $ref: '#/components/schemas/Member' }
@@ -2053,14 +2489,17 @@ components:
         launch_uri: { type: string, format: uri }
         ttl_seconds: { type: integer, minimum: 1 }
         sync_display_name: { type: boolean }
+        sync_time_zone: { type: boolean }
         credential_version: { $ref: '#/components/schemas/Sequence' }
         oidc_secret_version: { $ref: '#/components/schemas/Sequence' }
     SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}, "can_revoke": {"type": "boolean"}, "active_descendants": {"type": "integer", "minimum": 0, "description": "精确定位可撤销来源时的当前有效下游数"}}}
     PersonalApplication:
       type: object
-      required: [id, name, state, available, quick_login, base_member, base_duty, sources]
+      required: [id, base_id, base_name, name, state, available, quick_login, base_member, base_duty, sources]
       properties:
         id: { type: string, format: uuid }
+        base_id: { type: string, format: uuid }
+        base_name: { type: string }
         name: { type: string }
         state: { type: string }
         available: { type: boolean }
@@ -2114,7 +2553,7 @@ components:
             allOf:
               - { $ref: '#/components/schemas/DirectoryStatus' }
               - properties:
-                  preset: { $ref: '#/components/schemas/DirectoryPreset' }
+                  mapping_mode: { $ref: '#/components/schemas/MappingMode' }
     Operation:
       description: 脱敏业务回执，受控重发仅首次返回秘密
       content: { application/json: { schema: { $ref: '#/components/schemas/OperationResult' } } }

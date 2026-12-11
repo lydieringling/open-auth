@@ -35,7 +35,7 @@ function SectionHeading({ children, line }: { children: ReactNode; line?: number
 function DocumentTable({ children }: { children?: ReactNode }) {
   const { t } = useTranslation('public');
   return (
-    <TableContainer role="region" aria-label={t('onboarding.documents.tableLabel')} tabIndex={0}>
+    <TableContainer role="region" aria-label={t('manual.documents.tableLabel')} tabIndex={0}>
       <Table size="small">{children}</Table>
     </TableContainer>
   );
@@ -49,7 +49,7 @@ const components: Components = {
   a: ({ href, children }) => {
     const path = href?.split('#', 1)[0];
     const document = Object.values(documents).find((entry) => entry.path === path);
-    const route = document?.route ?? (path === integrationPath ? '/onboarding' : undefined);
+    const route = document?.route ?? (path === integrationPath ? '/manual/integration' : undefined);
     if (route && path && href) return <Link component={RouterLink} to={route + href.slice(path.length)}>{children}</Link>;
     if (href?.startsWith('#')) return <Link component={RouterLink} to={href}>{children}</Link>;
     return <Link href={href}>{children}</Link>;
@@ -72,11 +72,11 @@ export default function IntegrationDocument({ document }: { document: keyof type
   return (
     <PageContainer title={title}
       breadcrumbs={[
-        { title: t('navigation:pages.overview'), path: '/' },
-        { title: t('navigation:pages.onboarding'), path: '/onboarding' },
+        { title: t('navigation:pages.manual'), path: '/manual' },
+        { title: t('navigation:pages.manualIntegration'), path: '/manual/integration' },
         { title },
       ]}
-      onRefresh={markdown.reload} sourceLink={{ href: path, label: t('onboarding.documents.viewSource') }}>
+      onRefresh={markdown.reload} sourceLink={{ href: path, label: t('manual.documents.viewSource') }}>
       <Resource query={markdown} loadingShape="article">{(source) => source.trim() ? (
         <Card component="article" variant="outlined">
           <CardContent>
@@ -85,7 +85,7 @@ export default function IntegrationDocument({ document }: { document: keyof type
             </ReactMarkdown>
           </CardContent>
         </Card>
-      ) : <Alert severity="info">{t('onboarding.documents.empty')}</Alert>}</Resource>
+      ) : <Alert severity="info">{t('manual.documents.empty')}</Alert>}</Resource>
     </PageContainer>
   );
 }

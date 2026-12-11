@@ -73,7 +73,7 @@ func (f m3Fixture) register(t *testing.T, key string) operation.Result {
 	var out operation.Result
 	requestJSON(t, f.admin, f.s.origin, "POST", "/v1/management/registrations", "", map[string]any{
 		"base_id": f.owner.Base, "app_key": key, "name": "M3 " + key, "client_id": "m3-" + key, "audience": "api-" + key,
-		"redirect_uri": f.s.origin + "/callback/" + key, "ttl_seconds": 172800, "directory_preset": "production", "reason": "Register M3 application",
+		"redirect_uri": f.s.origin + "/callback/" + key, "ttl_seconds": 172800, "mapping_mode": "partial", "reason": "Register M3 application",
 	}, &out, 200)
 	return out
 }
@@ -631,7 +631,7 @@ func TestM3CredentialLifecycle(t *testing.T) {
 	var next operation.Result
 	requestJSON(t, f.admin, f.s.origin, "POST", "/v1/management/registrations", "", map[string]any{
 		"base_id": f.owner.Base, "app_key": "credentials", "name": "New registration", "client_id": "new-credentials-client",
-		"audience": "new-credentials-api", "redirect_uri": f.s.origin + "/replacement", "ttl_seconds": 172800, "directory_preset": "production", "reason": "New client registration",
+		"audience": "new-credentials-api", "redirect_uri": f.s.origin + "/replacement", "ttl_seconds": 172800, "mapping_mode": "partial", "reason": "New client registration",
 	}, &next, 200)
 	if next.ID == a.ID {
 		t.Fatal("new registration reused old identity")

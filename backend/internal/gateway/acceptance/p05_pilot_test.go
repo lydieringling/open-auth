@@ -49,7 +49,7 @@ func startP05Pilot(t *testing.T, f m3Fixture, key, name string, quick bool) *p05
 	origin := "http://" + strings.Replace(server.Listener.Addr().String(), "127.0.0.1", "localhost", 1)
 	p := &p05Pilot{origin: origin, op: f.s.origin, flows: map[string]pilotFlow{}, logins: map[string]access.Admission{}}
 	in := map[string]any{"base_id": f.owner.Base, "app_key": key, "name": name, "client_id": key, "audience": "api-" + key,
-		"redirect_uri": origin + "/callback", "ttl_seconds": 86400, "directory_preset": "production", "reason": "P05 independent relying party"}
+		"redirect_uri": origin + "/callback", "ttl_seconds": 86400, "mapping_mode": "partial", "reason": "P05 independent relying party"}
 	if quick {
 		in["launch_uri"] = origin + "/launch?pilot=1"
 	}
@@ -387,19 +387,15 @@ func TestP05QuickLogin(t *testing.T) {
 		requestJSON(t, f.user, s.origin, http.MethodPost, launchPath(first.app.ID), "", map[string]any{}, nil, 403)
 		f.lifecycle(t, first.app.ID, "", "configure", "1", map[string]any{"launch_uri": first.origin + "/launch"}, 409)
 		f.lifecycle(t, first.app.ID, "", "configure", "2", map[string]any{"launch_uri": first.origin + "/launch"}, 200)
+		beforePause := pilotLaunch(t, f, f.user, first.app.ID)
 		f.lifecycle(t, first.app.ID, "", "pause", "3", nil, 200)
 		requestJSON(t, f.user, s.origin, http.MethodPost, launchPath(first.app.ID), "", map[string]any{}, nil, 403)
 		f.lifecycle(t, first.app.ID, "", "resume", "4", nil, 200)
+		loginRequired(f.user, beforePause)
 		expiring := pilotLaunch(t, f, f.user, first.app.ID)
 		sqlExec(t, s.db, "UPDATE app_registration SET credential_expires_at=UTC_TIMESTAMP(6) WHERE id=?", first.app.ID[:])
 		requestJSON(t, f.user, s.origin, http.MethodPost, launchPath(first.app.ID), "", map[string]any{}, nil, 403)
-		expiredCallback := pilotRedirect(t, f.user, authorize(f.user, expiring).String())
-		res, err := f.user.Get(expiredCallback.String())
-		if err != nil {
-			t.Fatal("expired credential callback failed")
-		}
-		assertStatus(t, res, http.StatusForbidden)
-		requestJSON(t, f.user, first.origin, http.MethodGet, "/protected", "", nil, nil, 401)
+		loginRequired(f.user, expiring)
 		first.app.AppCredential = f.lifecycle(t, first.app.ID, "", "reissue_application", "5", nil, 200).AppCredential
 
 		launch := pilotLaunch(t, f, second.browser, first.app.ID)
@@ -429,7 +425,7 @@ func TestP05QuickLogin(t *testing.T) {
 		// Restore the original RP transaction cookie to drive its still unexchanged callback.
 		pilotURL, _ := url.Parse(first.origin)
 		second.browser.Jar.SetCookies(pilotURL, []*http.Cookie{{Name: "p05_flow", Value: firstFlow, Path: "/"}})
-		res, err = second.browser.Get(callback.String())
+		res, err := second.browser.Get(callback.String())
 		if err != nil {
 			t.Fatal("pilot callback request failed")
 		}

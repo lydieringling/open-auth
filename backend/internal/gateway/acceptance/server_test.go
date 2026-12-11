@@ -184,9 +184,16 @@ func applyMigration(t *testing.T, db *sql.DB, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
 	for _, query := range strings.Split(string(data), ";") {
 		if strings.TrimSpace(query) != "" {
-			sqlExec(t, db, query)
+			if _, err := conn.ExecContext(t.Context(), query); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
 		}
 	}
 }
@@ -238,6 +245,11 @@ func databaseAtBaseline(t *testing.T, stopBefore string) *sql.DB {
 	for _, file := range strings.Fields(string(manifest)) {
 		if file == stopBefore {
 			break
+		}
+		if file == p06AliasMigration {
+			// Match the MySQL client by excluding statement terminators from trigger bodies.
+			applyMigration(t, setup, file)
+			continue
 		}
 		ddl, err := os.ReadFile(filepath.Join(schemaDir, file))
 		if err != nil {

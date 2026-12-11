@@ -67,7 +67,7 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 		var result operation.Result
 		requestJSON(t, admin, origin, "POST", "/v1/management/registrations", "", map[string]any{
 			"base_id": owner.Base, "app_key": name, "name": "Protocol app " + name, "client_id": "client-" + name, "audience": "audience-" + name,
-			"redirect_uri": origin + "/callback/" + name, "ttl_seconds": 86400, "directory_preset": "production", "reason": "Register protocol test application",
+			"redirect_uri": origin + "/callback/" + name, "ttl_seconds": 86400, "mapping_mode": "partial", "reason": "Register protocol test application",
 		}, &result, 200)
 		return result
 	}

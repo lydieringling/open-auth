@@ -14,9 +14,11 @@ import (
 type Actor struct {
 	ID, Session, SID uuid.UUID
 	System           bool
+	CrossBase        bool
 }
 
-const onlineSession = `SELECT m.id,m.account_id,m.sid,m.csrf_fingerprint_version,m.csrf_digest,EXISTS(SELECT 1 FROM system_admin sa WHERE sa.account_id=a.id)
+const onlineSession = `SELECT m.id,m.account_id,m.sid,m.csrf_fingerprint_version,m.csrf_digest,
+	EXISTS(SELECT 1 FROM system_admin sa WHERE sa.account_id=a.id),a.kind='cross_base'
 	FROM management_session m JOIN account a ON a.id=m.account_id JOIN recovery_state g ON g.singleton=1
 	JOIN sso_session s ON s.sid=m.sid AND s.account_id=a.id
 	WHERE m.ended_at IS NULL AND m.expires_at>UTC_TIMESTAMP(6) AND s.ended_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6)
@@ -31,7 +33,7 @@ func (p *Service) Authenticate(ctx context.Context, cookie, csrf string, write b
 		var version uint16
 		var digest []byte
 		err := p.db.QueryRowContext(ctx, onlineSession+"m.fingerprint_version=? AND m.cookie_digest=?", fp.Version, fp.Digest[:]).
-			Scan(&a.Session, &a.ID, &a.SID, &version, &digest, &a.System)
+			Scan(&a.Session, &a.ID, &a.SID, &version, &digest, &a.System, &a.CrossBase)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -62,7 +64,7 @@ func RecheckActor(ctx context.Context, tx *sql.Tx, a Actor) error {
 	var version uint16
 	var digest []byte
 	err := tx.QueryRowContext(ctx, onlineSession+"m.id=? AND m.account_id=?", a.Session[:], a.ID[:]).
-		Scan(&current.Session, &current.ID, &current.SID, &version, &digest, &current.System)
+		Scan(&current.Session, &current.ID, &current.SID, &version, &digest, &current.System, &current.CrossBase)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && a != current) {
 		return authenticator.ErrSession
 	}

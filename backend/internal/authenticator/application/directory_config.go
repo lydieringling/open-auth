@@ -23,8 +23,10 @@ type DirectoryPolicy = appdirectory.DirectoryPolicy
 
 type DirectoryConfig struct {
 	DirectoryPolicy
-	Roots  []uuid.UUID `json:"root_ids"`
-	Duties bool        `json:"include_duties"`
+	Roots     []uuid.UUID `json:"root_ids"`
+	Duties    bool        `json:"include_duties"`
+	Positions bool        `json:"include_positions"`
+	HireDate  bool        `json:"include_hire_date,omitzero"`
 }
 
 type DirectoryConfiguration struct {
@@ -37,31 +39,36 @@ type DirectoryStatus = appdirectory.DirectoryStatus
 
 type DirectoryAdminView struct {
 	DirectoryStatus
-	Roots      []uuid.UUID `json:"root_ids"`
-	Duties     bool        `json:"include_duties"`
-	Snapshot   *uint64     `json:"snapshot_watermark,string,omitempty"`
-	SourceAck  uint64      `json:"source_ack,string"`
-	Pending    uint64      `json:"source_pending,string"`
-	LagSeconds int64       `json:"lag_seconds"`
+	Roots        []uuid.UUID `json:"root_ids"`
+	Duties       bool        `json:"include_duties"`
+	Positions    bool        `json:"include_positions"`
+	HireDate     bool        `json:"include_hire_date"`
+	MappingReady bool        `json:"mapping_ready"`
+	Snapshot     *uint64     `json:"snapshot_watermark,string,omitempty"`
+	SourceAck    uint64      `json:"source_ack,string"`
+	Pending      uint64      `json:"source_pending,string"`
+	LagSeconds   int64       `json:"lag_seconds"`
 }
 
 type directoryState struct {
 	DirectoryStatus
-	roots          []uuid.UUID
-	duties         bool
-	sourceAck      uint64
-	sourceHigh     uint64
-	sourceFloor    uint64
-	storedRecovery uint64
+	roots                                           []uuid.UUID
+	duties                                          bool
+	positions, hireDate                             bool
+	reviewVersion, reviewCredential, reviewRecovery sql.Null[uint64]
+	sourceAck                                       uint64
+	sourceHigh                                      uint64
+	sourceFloor                                     uint64
+	storedRecovery                                  uint64
 }
 
-func initializeDirectory(ctx context.Context, tx *sql.Tx, id uuid.UUID, preset string) error {
+func initializeDirectory(ctx context.Context, tx *sql.Tx, id uuid.UUID, mode string) error {
 	local := "disabled"
-	if preset == "administrative" {
+	if mode == appdirectory.CompleteMapping {
 		local = "maintenance"
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO app_directory (registration_id,preset,root_ids,local_accounts,epoch)
-		VALUES (?,?,JSON_ARRAY(),?,?)`, id[:], preset, local, uuid.Nil[:])
+	_, err := tx.ExecContext(ctx, `INSERT INTO app_directory (registration_id,mapping_mode,root_ids,local_accounts,epoch)
+		VALUES (?,?,JSON_ARRAY(),?,?)`, id[:], mode, local, uuid.Nil[:])
 	return err
 }
 
@@ -101,6 +108,14 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 		if r.version != in.Version {
 			return operation.Result{}, authenticator.ErrVersion
 		}
+		if d.MappingMode == appdirectory.PartialMapping && in.MappingMode == appdirectory.CompleteMapping {
+			if err := tx.QueryRowContext(ctx, "SELECT generation FROM recovery_state WHERE singleton=1 FOR SHARE").Scan(&d.Recovery); err != nil {
+				return operation.Result{}, err
+			}
+			if !d.mappingReady(r.credentialVersion) {
+				return operation.Result{}, authenticator.ErrConflict
+			}
+		}
 		if in.Permission != "none" && len(in.Roots) == 0 {
 			in.Roots = []uuid.UUID{r.base}
 		}
@@ -118,9 +133,10 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 			return operation.Result{}, err
 		}
 		epoch := uuid.New()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_directory SET preset=?,permission=?,local_accounts=?,root_ids=?,include_duties=?,
-			scope_version=scope_version+1,epoch=?,ready=FALSE,source_ack=0,snapshot_watermark=NULL,ack_seq=0,delivered_seq=0,last_ack_at=NULL WHERE registration_id=?`,
-			in.Preset, in.Permission, in.LocalAccounts, roots, in.Duties, epoch[:], id[:]); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE app_directory SET mapping_mode=?,permission=?,local_accounts=?,root_ids=?,include_duties=?,include_positions=?,include_hire_date=?,
+			scope_version=scope_version+1,epoch=?,ready=FALSE,source_ack=0,snapshot_watermark=NULL,ack_seq=0,delivered_seq=0,last_ack_at=NULL,
+			mapping_ready_version=NULL,mapping_ready_credential=NULL,mapping_ready_recovery=NULL WHERE registration_id=?`,
+			in.MappingMode, in.Permission, in.LocalAccounts, roots, in.Duties, in.Positions, in.HireDate, epoch[:], id[:]); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM app_directory_snapshot WHERE registration_id=?`, id[:]); err != nil {
@@ -133,31 +149,37 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 			return operation.Result{}, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE audit_entry SET safe_details=JSON_SET(safe_details,'$.registration_version',?,'$.scope_version',?,
-			'$.preset',?,'$.permission',?,'$.root_ids',CAST(? AS JSON),'$.include_duties',?,'$.local_accounts',?) WHERE operation_id=? AND action=?`,
-			strconv.FormatUint(r.version+1, 10), strconv.FormatUint(d.ScopeVersion+1, 10), in.Preset, in.Permission, roots, in.Duties, in.LocalAccounts, op[:], action)
+			'$.mapping_mode',?,'$.permission',?,'$.root_ids',CAST(? AS JSON),'$.include_duties',?,'$.include_positions',?,'$.include_hire_date',?,'$.local_accounts',?)
+			WHERE operation_id=? AND action=?`, strconv.FormatUint(r.version+1, 10), strconv.FormatUint(d.ScopeVersion+1, 10),
+			in.MappingMode, in.Permission, roots, in.Duties, in.Positions, in.HireDate, in.LocalAccounts, op[:], action)
 		return operation.Result{ID: id, State: r.state, Version: strconv.FormatUint(r.version+1, 10)}, err
 	})
 }
 
 func (c DirectoryConfig) valid() bool {
-	if len(c.Roots) > 64 || (c.Permission == "none" && len(c.Roots) != 0) || (c.Duties && c.Permission != "mirror") {
-		return false
-	}
-	switch c.Preset {
-	case "administrative":
-		return (c.Permission == "mirror" || c.Permission == "none") && c.LocalAccounts == "maintenance"
-	case "production":
-		return (c.Permission == "lookup" || c.Permission == "none") && (c.LocalAccounts == "disabled" || c.LocalAccounts == "unmapped")
-	}
-	return false
+	return validMappingMode(c.MappingMode) && len(c.Roots) <= 64 &&
+		(c.Permission == "mirror" || c.Permission == "lookup" || (c.Permission == "none" && len(c.Roots) == 0 && !c.Positions && !c.HireDate)) &&
+		(!c.Duties || c.Permission == "mirror") &&
+		(c.LocalAccounts == "disabled" || c.LocalAccounts == "maintenance" || (c.MappingMode == appdirectory.PartialMapping && c.LocalAccounts == "unmapped"))
+}
+
+func validMappingMode(mode string) bool {
+	return mode == appdirectory.CompleteMapping || mode == appdirectory.PartialMapping
+}
+
+func (d directoryState) mappingReady(credentialVersion uint64) bool {
+	return d.reviewVersion.Valid && d.reviewVersion.V == d.ScopeVersion &&
+		d.reviewCredential.Valid && d.reviewCredential.V == credentialVersion && d.reviewRecovery.Valid && d.reviewRecovery.V == d.Recovery
 }
 
 func lockDirectoryState(ctx context.Context, tx *sql.Tx, id uuid.UUID) (directoryState, error) {
 	out := directoryState{DirectoryStatus: DirectoryStatus{Registration: id}}
 	var roots []byte
-	err := tx.QueryRowContext(ctx, `SELECT preset,permission,local_accounts,root_ids,include_duties,scope_version,epoch,
-		recovery_generation,ready,source_ack,ack_seq,delivered_seq,last_ack_at FROM app_directory WHERE registration_id=? FOR UPDATE`, id[:]).
-		Scan(&out.Preset, &out.Permission, &out.LocalAccounts, &roots, &out.duties, &out.ScopeVersion, &out.Epoch,
+	err := tx.QueryRowContext(ctx, `SELECT mapping_mode,permission,local_accounts,root_ids,include_duties,include_positions,include_hire_date,scope_version,epoch,
+		mapping_ready_version,mapping_ready_credential,mapping_ready_recovery,recovery_generation,ready,source_ack,ack_seq,delivered_seq,last_ack_at
+		FROM app_directory WHERE registration_id=? FOR UPDATE`, id[:]).
+		Scan(&out.MappingMode, &out.Permission, &out.LocalAccounts, &roots, &out.duties, &out.positions, &out.hireDate, &out.ScopeVersion, &out.Epoch,
+			&out.reviewVersion, &out.reviewCredential, &out.reviewRecovery,
 			&out.storedRecovery, &out.Ready, &out.sourceAck, &out.Acked, &out.Delivered, &out.LastAck)
 	if err != nil {
 		return out, operation.DomainError(err)
@@ -190,7 +212,8 @@ func (p *Service) AdminDirectory(ctx context.Context, a session.Actor, id uuid.U
 	if err := readDirectoryProgress(ctx, tx, r, &d); err != nil {
 		return out, err
 	}
-	out = DirectoryAdminView{DirectoryStatus: d.DirectoryStatus, Roots: d.roots, Duties: d.duties, SourceAck: d.sourceAck}
+	out = DirectoryAdminView{DirectoryStatus: d.DirectoryStatus, Roots: d.roots, Duties: d.duties, Positions: d.positions, HireDate: d.hireDate,
+		MappingReady: d.mappingReady(r.credentialVersion), SourceAck: d.sourceAck}
 	err = tx.QueryRowContext(ctx, `SELECT (SELECT snapshot_watermark FROM app_directory WHERE registration_id=?),
 		GREATEST(high_seq,?)-?,COALESCE((SELECT GREATEST(0,TIMESTAMPDIFF(SECOND,committed_at,UTC_TIMESTAMP(6)))
 		FROM directory_outbox WHERE seq>? ORDER BY seq LIMIT 1),0) FROM directory_clock WHERE singleton=1`,
@@ -278,5 +301,23 @@ func directoryCall[T any](ctx context.Context, p *Service, raw, action, permissi
 func (p *Service) DirectoryStatus(ctx context.Context, raw string) (DirectoryStatus, error) {
 	return directoryCall(ctx, p, raw, "directory_status", "", sql.LevelReadCommitted, func(_ *sql.Tx, d directoryState) (DirectoryStatus, error) {
 		return d.DirectoryStatus, nil
+	})
+}
+
+type MappingReview = appdirectory.MappingReview
+
+func (p *Service) ConfirmMappingReview(ctx context.Context, raw string, in MappingReview) (MappingReview, error) {
+	if in.Version == 0 || in.Prepared == nil {
+		return MappingReview{}, engine.ErrInput
+	}
+	return directoryCall(ctx, p, raw, "mapping_review", "", sql.LevelReadCommitted, func(tx *sql.Tx, d directoryState) (MappingReview, error) {
+		if d.MappingMode != appdirectory.PartialMapping || in.Version != d.ScopeVersion {
+			return MappingReview{}, authenticator.ErrVersion
+		}
+		id := d.Registration
+		_, err := tx.ExecContext(ctx, `UPDATE app_directory d JOIN app_registration r ON r.id=d.registration_id
+			SET d.mapping_ready_version=IF(?,d.scope_version,NULL),d.mapping_ready_credential=IF(?,r.credential_version,NULL),
+			d.mapping_ready_recovery=IF(?,?,NULL) WHERE d.registration_id=?`, *in.Prepared, *in.Prepared, *in.Prepared, d.Recovery, id[:])
+		return in, err
 	})
 }

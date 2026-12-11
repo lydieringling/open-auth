@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -30,7 +31,11 @@ func (p *Service) ChangeAlias(ctx context.Context, a session.Actor, key string, 
 	if a.System {
 		return operation.Result{}, authenticator.ErrForbidden
 	}
-	return p.changeAlias(ctx, a, a.ID, key, in, "", account.Standard)
+	kind := account.Standard
+	if a.CrossBase {
+		kind = account.CrossBase
+	}
+	return p.changeAlias(ctx, a, a.ID, key, in, "", kind)
 }
 
 func (p *Service) ManageAlias(ctx context.Context, a session.Actor, id uuid.UUID, key string, in ManagedAliasChange) (operation.Result, error) {
@@ -83,10 +88,22 @@ func (p *Service) changeAlias(ctx context.Context, a session.Actor, id uuid.UUID
 		if version != in.Version {
 			return operation.Result{}, authenticator.ErrVersion
 		}
+		var old string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM login_identifier WHERE account_id=? AND active_slot=2),'')`, id[:]).Scan(&old); err != nil {
+			return operation.Result{}, err
+		}
+		if name == old {
+			return operation.Result{ID: id, State: "completed", Version: strconv.FormatUint(version, 10)}, nil
+		}
 		if err := account.SetAlias(ctx, tx, id, name); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE account SET version=version+1 WHERE id=?`, id[:]); err != nil {
+			return operation.Result{}, err
+		}
+		log := memberactivity.Log{Operation: op, Actor: a.ID}
+		if err := log.Record(ctx, tx, id, memberactivity.Change{Category: "credential", Action: action, Result: "changed",
+			Before: memberactivity.Text(old), After: memberactivity.Text(name)}); err != nil {
 			return operation.Result{}, err
 		}
 		return operation.Result{ID: id, State: "completed", Version: strconv.FormatUint(version+1, 10)},
