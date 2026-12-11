@@ -1,3 +1,4 @@
+import SessionWarning from '../../components/common/SessionWarning';
 import { useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -6,7 +7,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import AuthLayout from '../../layouts/AuthLayout';
-import Field, { PasswordField } from '../../components/forms/Field';
+import Field, { NewPasswordFields, PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
 import useMailCode from '../../hooks/useMailCode';
 
@@ -47,11 +48,11 @@ export function RedeemCredential() {
   return (
     <AuthLayout title={t('credentials.redeem.title')} footer={<SignInLink />}>
       {done ? <Alert severity="success">{t('credentials.redeem.done')}</Alert> : (
-        <MutationForm key={code} endpoint="/credentials/actions/redeem" action={t('credentials.redeem.submit')}
+        <MutationForm key={code} endpoint="/credentials/actions/redeem" action={t('credentials.redeem.submit')} guardUnsaved
           fields={(data) => ({ action_code: text(data, 'code'), new_password: text(data, 'password') })}
           onSuccess={() => setDone(true)}>
           <Field label={t('credentials.fields.actionCode')} name="code" required defaultValue={code} autoComplete="off" />
-          <PasswordField label={t('credentials.fields.newPassword')} name="password" fresh />
+          <NewPasswordFields name="password" />
         </MutationForm>
       )}
     </AuthLayout>
@@ -79,11 +80,12 @@ export function ChangePassword() {
   const [done, setDone] = useState(false);
   return (
     <AuthLayout title={t('credentials.changePassword.title')} showAccountMenu={!done} footer={done ? <SignInLink /> : <AccountLink />}>
+      {!done && <SessionWarning />}
       {done ? <Alert severity="success">{t('credentials.changePassword.done')}</Alert> : (
-        <MutationForm endpoint="/credentials/password" action={t('credentials.changePassword.submit')} onSuccess={() => setDone(true)}
+        <MutationForm endpoint="/credentials/password" action={t('credentials.changePassword.submit')} onSuccess={() => setDone(true)} guardUnsaved
           fields={(data) => ({ current_password: text(data, 'current'), new_password: text(data, 'new') })}>
           <PasswordField label={t('credentials.fields.currentPassword')} name="current" />
-          <PasswordField label={t('credentials.fields.newPassword')} name="new" fresh />
+          <NewPasswordFields name="new" />
         </MutationForm>
       )}
     </AuthLayout>
@@ -99,11 +101,12 @@ export function ManageEmail({ email, code }: { email: string; code: string }) {
 
   return (
     <AuthLayout title={t('credentials.manageEmail.title')} showAccountMenu={!done} footer={done ? <SignInLink /> : <AccountLink />}>
+      {!done && <SessionWarning />}
       {done ? <Alert severity="success">{t('credentials.manageEmail.done')}</Alert> : (
         <>
           <Typography color="text.secondary">{email ? t('credentials.manageEmail.boundAddress', { email }) : t('credentials.manageEmail.unbound')}</Typography>
           {verify ? (
-            <MutationForm key={code} endpoint="/credentials/email-binding" action={t('credentials.manageEmail.confirmBinding')}
+            <MutationForm key={code} endpoint="/credentials/email-binding" action={t('credentials.manageEmail.confirmBinding')} guardUnsaved
               fields={(data) => ({
                 email: text(data, 'email'), current_password: text(data, 'password'), verification_code: text(data, 'code'),
               })} onSuccess={() => setDone(true)}>
@@ -114,7 +117,7 @@ export function ManageEmail({ email, code }: { email: string; code: string }) {
             </MutationForm>
           ) : (
             <Stack spacing={2}>
-              <MutationForm endpoint="/credentials/email-verifications" action={t('credentials.sendVerification')}
+              <MutationForm endpoint="/credentials/email-verifications" action={t('credentials.sendVerification')} guardUnsaved
                 fields={(data) => {
                   const address = text(data, 'email');
                   setVerifiedAddress(address);
@@ -125,7 +128,7 @@ export function ManageEmail({ email, code }: { email: string; code: string }) {
               </MutationForm>
               <Button variant="outlined" onClick={() => setEnterCode(true)}>{t('credentials.alreadyHaveCode')}</Button>
               {email && (
-                <MutationForm endpoint="/credentials/email-binding" action={t('credentials.manageEmail.unbind')}
+                <MutationForm endpoint="/credentials/email-binding" action={t('credentials.manageEmail.unbind')} guardUnsaved
                   fields={(data) => ({ current_password: text(data, 'password') })}
                   confirm={t('credentials.manageEmail.unbindConfirm')}
                   onSuccess={() => setDone(true)}>

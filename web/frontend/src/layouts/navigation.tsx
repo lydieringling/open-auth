@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 import HomeRounded from '@mui/icons-material/HomeRounded';
 import LayersRounded from '@mui/icons-material/LayersRounded';
-import DescriptionRounded from '@mui/icons-material/DescriptionRounded';
 import ArticleRounded from '@mui/icons-material/ArticleRounded';
-import ListAltRounded from '@mui/icons-material/ListAltRounded';
 import PersonAddRounded from '@mui/icons-material/PersonAddRounded';
 import AccountCircleRounded from '@mui/icons-material/AccountCircleRounded';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
@@ -20,7 +18,7 @@ interface NavigationItem {
   titleKey: (typeof pageKeys)[keyof typeof pageKeys];
   path: string;
   icon: ReactNode;
-  children?: NavigationItem[];
+  count?: number;
 }
 
 export interface NavigationGroup {
@@ -31,20 +29,17 @@ export interface NavigationGroup {
 const pageKeys = {
   '/': 'pages.overview',
   '/manual': 'pages.manual',
-  '/manual/identity': 'pages.manualIdentity',
-  '/manual/organization': 'pages.manualOrganization',
-  '/manual/applications': 'pages.manualApplications',
-  '/manual/integration': 'pages.manualIntegration',
-  '/manual/integration/guide': 'pages.guide',
-  '/manual/integration/protocol': 'pages.protocol',
   '/register': 'pages.register',
-  '/account': 'pages.profile',
+  '/account': 'pages.personalOverview',
+  '/account?view=profile': 'pages.profile',
+  '/account?view=security': 'pages.security',
+  '/account/messages': 'pages.messages',
   '/account/audit': 'pages.personalAudit',
   '/account/requests': 'pages.personalRequests',
   '/account/organizations': 'pages.browseOrganizations',
   '/account/applications': 'pages.personalApplications',
   '/orgs': 'pages.chooseOrganization',
-  '/system': 'pages.system',
+  '/system': 'pages.systemOverview',
   '/system/organizations': 'pages.organizations',
   '/system/accounts': 'pages.accounts',
   '/system/registrations': 'pages.registrations',
@@ -56,24 +51,17 @@ const pageKeys = {
   grants: 'pages.grants',
 } as const;
 
-function item(path: keyof typeof pageKeys, icon: ReactNode, children?: NavigationItem[]): NavigationItem {
-  return { path, titleKey: pageKeys[path], icon, children };
+function item(path: keyof typeof pageKeys, icon: ReactNode): NavigationItem {
+  return { path, titleKey: pageKeys[path], icon };
 }
 
 const publicItems = [
   item('/', <HomeRounded />),
-  item('/manual', <LayersRounded />, [
-    item('/manual', <ListAltRounded />),
-    item('/manual/identity', <AccountCircleRounded />),
-    item('/manual/organization', <AccountTreeRounded />),
-    item('/manual/applications', <AppsRounded />),
-    item('/manual/integration', <DescriptionRounded />),
-    item('/manual/integration/guide', <ArticleRounded />),
-    item('/manual/integration/protocol', <ArticleRounded />),
-  ]),
+  item('/manual', <LayersRounded />),
 ];
 
-export function dashboardNavigation(me: Me | undefined, actingOrgId: string | undefined, showRegister: boolean): NavigationGroup[] {
+export function dashboardNavigation(me: Me | undefined, actingOrgId: string | undefined, showRegister: boolean,
+  organizationCount?: number, systemCount?: number): NavigationGroup[] {
   const navigation: NavigationGroup[] = [{
     id: 'public',
     items: showRegister ? [...publicItems, item('/register', <PersonAddRounded />)] : publicItems,
@@ -83,14 +71,14 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
   navigation.push({
     id: 'personal',
     items: [
-      item('/account', <AccountCircleRounded />),
+      ...(me.kind === 'cross_base' ? [] : [item('/account', <HomeRounded />)]),
+      item('/account?view=profile', <AccountCircleRounded />),
+      ...(me.kind === 'cross_base' ? [] : [item('/account?view=security', <AdminPanelSettingsOutlined />)]),
+      ...(me.kind === 'standard' && !me.system_admin ? [item('/account/organizations', <AccountTreeRounded />)] : []),
+      ...(!me.system_admin ? [item('/account/applications', <AppsRounded />)] : []),
+      ...(me.kind === 'standard' ? [item('/account/requests', <FactCheckRounded />)] : []),
+      { ...item('/account/messages', <ArticleRounded />), path: me.kind === 'cross_base' ? '/account?section=messages' : '/account/messages' },
       item('/account/audit', <ReceiptLongOutlined />),
-      ...(me.system_admin ? [item('/system', <AdminPanelSettingsOutlined />)] : me.kind === 'cross_base' ?
-        [item('/account/applications', <AppsRounded />)] : [
-        item('/account/requests', <FactCheckRounded />),
-        item('/account/organizations', <AccountTreeRounded />),
-        item('/account/applications', <AppsRounded />),
-      ]),
     ],
   });
   if (me.duties.length) {
@@ -101,9 +89,10 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
         { path: root, titleKey: pageKeys.orgOverview, icon: <HomeRounded /> },
         { path: root + '/members', titleKey: pageKeys.members, icon: <GroupOutlined /> },
         { path: root + '/duties', titleKey: pageKeys.duties, icon: <BadgeOutlined /> },
-        { path: root + '/approvals', titleKey: pageKeys['/system/approvals'], icon: <FactCheckRounded /> },
+        { path: root + '/approvals', titleKey: pageKeys['/system/approvals'], icon: <FactCheckRounded />, count: organizationCount },
         { path: root + '/grants', titleKey: pageKeys.grants, icon: <AppsRounded /> },
         { path: root + '/audit', titleKey: pageKeys['/system/audit'], icon: <ReceiptLongOutlined /> },
+        item('/orgs', <AccountTreeRounded />),
       ] : [item('/orgs', <AccountTreeRounded />)],
     });
   }
@@ -111,10 +100,11 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
     navigation.push({
       id: 'system',
       items: [
+        item('/system', <HomeRounded />),
         item('/system/organizations', <AccountTreeRounded />),
         item('/system/accounts', <GroupOutlined />),
         item('/system/registrations', <AppsRounded />),
-        item('/system/approvals', <FactCheckRounded />),
+        { ...item('/system/approvals', <FactCheckRounded />), count: systemCount },
         item('/system/audit', <ReceiptLongOutlined />),
       ],
     });

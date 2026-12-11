@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import PageContainer from '../../components/common/PageContainer';
 import { BRAND_NAME } from '../../config/brand';
+import { defaultWorkspace } from '../../router/loginDestination';
+import { useSessionState } from '../../router/session';
 
 const capabilities = [
   { id: 'singleSignOn', Icon: LockOutlined },
@@ -21,6 +23,7 @@ const capabilities = [
 
 export default function Overview() {
   const { t } = useTranslation(['public', 'navigation']);
+  const session = useSessionState();
   const title = t('navigation:pages.overview');
   return (
     <PageContainer title={title} breadcrumbs={[{ title }]}>
@@ -30,18 +33,21 @@ export default function Overview() {
             <Stack spacing={2}>
               <Typography component="h2" variant="h5">{t('overview.heading')}</Typography>
               <Typography color="text.secondary">{t('overview.description', { brand: BRAND_NAME })}</Typography>
-              <div>
-                <Button component={Link} to="/manual" variant="contained" endIcon={<ArrowForwardRounded />}>
+              <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
+                {session.status === 'authenticated' && <Button component={Link} to={defaultWorkspace(session.session.me)} variant="contained">
+                  {t('navigation:scope.enterOrganization')}
+                </Button>}
+                <Button component={Link} to="/manual" variant={session.status === 'authenticated' ? 'outlined' : 'contained'} endIcon={<ArrowForwardRounded />}>
                   {t('overview.openManual')}
                 </Button>
-              </div>
+              </Stack>
             </Stack>
           </CardContent>
         </Card>
         <Grid container spacing={2} id="management" tabIndex={-1}>
           {capabilities.map(({ id, Icon }) => (
             <Grid key={id} size={{ xs: 12, sm: 4 }}>
-              <Card variant="outlined">
+              <Card variant="outlined" sx={{ height: '100%' }}>
                 <CardContent>
                   <Stack spacing={1}>
                     <Icon color="primary" />

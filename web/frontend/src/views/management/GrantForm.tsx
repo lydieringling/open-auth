@@ -6,6 +6,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { EMPTY_ID, scoped, type Application, type Member, type Result, type Source } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
+import { UserName } from '../../components/common/UserAvatar';
 import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
@@ -59,7 +60,8 @@ export default function GrantForm({ application, upstream, onSuccess, onConflict
             <>
               <Field label={t('navigation:pages.members')} select value={selectedMember?.membership_id ?? ''}
                 disabled={search.pending || members.loading} onChange={(event) => setMember(event.target.value)} required>
-                {page.data.map((row) => option(row.membership_id, t('fields.personReference', { displayName: row.display_name, loginName: row.login_name })))}
+                {page.data.map((row) => option(row.membership_id, <UserName user={row} noWrap
+                  label={t('fields.personReference', { displayName: row.display_name, loginName: row.login_name })} />))}
               </Field>
               <Stack direction="row" spacing={1}>
                 <Button disabled={!members.previous || members.loading || search.pending} onClick={() => { setMember(''); members.previous?.(); }}>

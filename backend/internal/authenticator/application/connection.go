@@ -346,49 +346,69 @@ func (p *Service) Connection(ctx context.Context, raw string) (ConnectionStatus,
 	})
 }
 
-type KnownSubject struct {
+type ReconciledSubject struct {
 	Subject     string `json:"sub"`
 	Eligible    bool   `json:"eligibility"`
 	Cutoff      uint64 `json:"instant_cutoff,string"`
 	DisplayName string `json:"display_name,omitempty"`
-	TimeZone    string `json:"time_zone,omitempty"`
 }
 
-func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject string) (KnownSubject, error) {
-	out := KnownSubject{Subject: subject}
+type KnownSubject struct {
+	ReconciledSubject
+	AvatarThumbnail []byte `json:"avatar_thumbnail,omitempty"`
+	TimeZone        string `json:"time_zone,omitempty"`
+}
+
+type subjectRead struct {
+	KnownSubject
+	account, avatar uuid.UUID
+}
+
+func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject string) (subjectRead, error) {
+	var out subjectRead
+	out.Subject = subject
 	var id uuid.UUID
 	var active, clientEnabled bool
-	var timeZone string
-	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,a.display_name,IF(r.sync_time_zone,a.time_zone,''),
+	var display, timeZone string
+	var avatar uuid.UUID
+	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,IF(r.sync_display_name,a.display_name,''),
+		IF(r.sync_time_zone,a.time_zone,''),v.blob_id,
 		EXISTS(SELECT 1 FROM oidc_client c WHERE c.registration_id=s.registration_id AND c.enabled),
 		a.state='active' AND NOT a.frozen AND o.state='active' FROM app_subject s JOIN account a ON a.id=s.account_id
 		JOIN app_registration r ON r.id=s.registration_id
+		LEFT JOIN avatar v ON r.sync_avatar AND v.account_id=s.account_id
 		JOIN organization o ON o.id=? WHERE s.registration_id=? AND s.external_subject=? AND s.first_admitted_at IS NOT NULL`,
-		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &out.DisplayName, &timeZone, &clientEnabled, &active)
+		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &display, &timeZone, &avatar, &clientEnabled, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, authenticator.ErrMissing
 	}
 	if err != nil {
 		return out, err
 	}
-	if !r.syncDisplay {
-		out.DisplayName = ""
-	}
 	if active && r.state == "active" {
 		out.Eligible, err = entitlement.Eligible(ctx, tx, id, r.id, r.base)
 	}
 	if out.Eligible && clientEnabled {
-		out.TimeZone = timeZone
+		out.DisplayName, out.TimeZone = display, timeZone
+		out.account, out.avatar = id, avatar
 	}
 	return out, err
 }
 
 func (p *Service) Subject(ctx context.Context, raw, subject string) (KnownSubject, error) {
-	return applicationCall(ctx, p, raw, "application_subject", func(tx *sql.Tx, r registration) (KnownSubject, error) {
+	row, err := applicationCall(ctx, p, raw, "application_subject", func(tx *sql.Tx, r registration) (subjectRead, error) {
 		out, err := knownSubject(ctx, tx, r, subject)
 		if err != nil {
 			return out, err
 		}
 		return out, dbx.AuditRead(ctx, tx, uuid.Nil, uuid.Nil, uuid.Nil, r.id, "application_subject")
 	})
+	if err != nil {
+		return KnownSubject{}, err
+	}
+	// Release the registration lock before the optional, bounded MongoDB read.
+	if row.avatar != uuid.Nil {
+		row.AvatarThumbnail = p.profiles.AvatarThumbnails(ctx, map[uuid.UUID]uuid.UUID{row.account: row.avatar})[row.account]
+	}
+	return row.KnownSubject, nil
 }

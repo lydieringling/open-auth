@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
-import Card from '@mui/material/Card';
-import CardContent from '@mui/material/CardContent';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -14,46 +14,38 @@ import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { getDocument } from '../../api/client';
 import { documents, integrationPath } from '../../api/integration';
-import PageContainer from '../../components/common/PageContainer';
 import { Resource } from '../../components/common/Feedback';
-import { useResource } from '../../hooks/useResource';
+import type { useResource } from '../../hooks/useResource';
 
-function SectionHeading({ children, line }: { children: ReactNode; line?: number }) {
-  const id = typeof children === 'string'
-    ? children.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-')
-    : 'section-' + line;
-
-  return (
-    <Typography component="h2" variant="h6" id={id} tabIndex={-1} gutterBottom>
-      <Link component={RouterLink} to={'#' + encodeURIComponent(id)} color="inherit" underline="hover">{children}</Link>
-    </Typography>
-  );
-}
+type DocumentId = keyof typeof documents;
 
 function DocumentTable({ children }: { children?: ReactNode }) {
   const { t } = useTranslation('public');
   return (
     <TableContainer role="region" aria-label={t('manual.documents.tableLabel')} tabIndex={0}>
-      <Table size="small">{children}</Table>
+      <Table size="small" sx={{ minWidth: '38rem' }}>{children}</Table>
     </TableContainer>
   );
 }
 
+function manualLink(href: string, source?: DocumentId) {
+  const [path, fragment] = href.split('#');
+  if (path === integrationPath) return '#integration';
+  const target = path ? (Object.keys(documents) as DocumentId[]).find((id) => documents[id].path === path) : source;
+  if (target) return '#' + target + (fragment ? '-' + fragment : '');
+  if (href.startsWith('#')) return href;
+}
+
+function Heading({ id, children, chapter = false }: { id: string; children: ReactNode; chapter?: boolean }) {
+  return <Typography component={chapter ? 'h2' : 'h3'} variant={chapter ? 'h5' : 'h6'} id={id} tabIndex={-1}>
+    <Link component={RouterLink} to={'#' + encodeURIComponent(id)} color="inherit" underline="hover">{children}</Link>
+  </Typography>;
+}
+
 const components: Components = {
-  h1: ({ children }) => <Typography component="h2" variant="h5" gutterBottom>{children}</Typography>,
-  h2: ({ children, node }) => <SectionHeading line={node?.position?.start.line}>{children}</SectionHeading>,
-  h3: ({ children }) => <Typography component="h3" variant="subtitle1" gutterBottom>{children}</Typography>,
-  p: ({ children }) => <Typography component="p" gutterBottom>{children}</Typography>,
-  a: ({ href, children }) => {
-    const path = href?.split('#', 1)[0];
-    const document = Object.values(documents).find((entry) => entry.path === path);
-    const route = document?.route ?? (path === integrationPath ? '/manual/integration' : undefined);
-    if (route && path && href) return <Link component={RouterLink} to={route + href.slice(path.length)}>{children}</Link>;
-    if (href?.startsWith('#')) return <Link component={RouterLink} to={href}>{children}</Link>;
-    return <Link href={href}>{children}</Link>;
-  },
+  h1: ({ children }) => <Typography variant="body2" color="text.secondary">{children}</Typography>,
+  p: ({ children }) => <Typography component="p">{children}</Typography>,
   pre: ({ children }) => <TableContainer component="pre" tabIndex={0}>{children}</TableContainer>,
   table: DocumentTable,
   thead: ({ children }) => <TableHead>{children}</TableHead>,
@@ -63,29 +55,44 @@ const components: Components = {
   td: ({ children }) => <TableCell>{children}</TableCell>,
 };
 
-export default function IntegrationDocument({ document }: { document: keyof typeof documents }) {
-  const { t } = useTranslation(['public', 'navigation']);
-  const { path } = documents[document];
-  const markdown = useResource(path, getDocument);
-  const title = t(`navigation:pages.${document}`);
+export function ManualMarkdown({ text, source }: { text: string; source?: DocumentId }) {
+  function subheading(children: ReactNode, line?: number) {
+    const slug = typeof children === 'string'
+      ? children.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-')
+      : 'section-' + line;
+    return <Heading id={source ? source + '-' + slug : slug}>{children}</Heading>;
+  }
 
-  return (
-    <PageContainer title={title}
-      breadcrumbs={[
-        { title: t('navigation:pages.manual'), path: '/manual' },
-        { title: t('navigation:pages.manualIntegration'), path: '/manual/integration' },
-        { title },
-      ]}
-      onRefresh={markdown.reload} sourceLink={{ href: path, label: t('manual.documents.viewSource') }}>
-      <Resource query={markdown} loadingShape="article">{(source) => source.trim() ? (
-        <Card component="article" variant="outlined">
-          <CardContent>
-            <ReactMarkdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]} components={components}>
-              {source}
-            </ReactMarkdown>
-          </CardContent>
-        </Card>
-      ) : <Alert severity="info">{t('manual.documents.empty')}</Alert>}</Resource>
-    </PageContainer>
-  );
+  return <ReactMarkdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]} components={{
+    ...components,
+    h2: ({ children, node }) => {
+      if (source) return subheading(children, node?.position?.start.line);
+      // Local chapter headings carry their stable fragment in a Markdown link.
+      const link = node?.children[0];
+      const href = link?.type === 'element' ? link.properties.href : undefined;
+      return <Typography component="h2" variant="h5" tabIndex={-1}
+        id={typeof href === 'string' ? href.slice(1) : undefined}>{children}</Typography>;
+    },
+    h3: ({ children, node }) => subheading(children, node?.position?.start.line),
+    a: ({ href, children }) => {
+      const to = href && manualLink(href, source);
+      return to ? <Link component={RouterLink} to={to}>{children}</Link> : <Link href={href}>{children}</Link>;
+    },
+  }}>{text}</ReactMarkdown>;
+}
+
+export default function IntegrationDocument({ id, query }: {
+  id: DocumentId; query: ReturnType<typeof useResource<string>>;
+}) {
+  const { t } = useTranslation(['public', 'navigation']);
+  return <Box component="section" aria-labelledby={id}>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between' }}>
+      <Heading id={id} chapter>{t(`navigation:pages.${id}`)}</Heading>
+      <Button href={documents[id].path} size="small" variant="outlined">{t('manual.documents.viewSource')}</Button>
+    </Box>
+    <Resource query={query} loadingShape="article">{(text) => text.trim()
+      ? <ManualMarkdown source={id} text={text} />
+      : <Alert severity="info">{t('manual.documents.empty')}</Alert>}
+    </Resource>
+  </Box>;
 }

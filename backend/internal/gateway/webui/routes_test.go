@@ -48,6 +48,8 @@ func TestConsoleRouteInventory(t *testing.T) {
 	for _, path := range []string{
 		"/account/requests?action=create", "/account/messages/" + id,
 		"/account/audit?record=" + id,
+		"/account?view=profile", "/account?view=security", "/account?section=messages&unread=true",
+		"/account/messages?kind=member_change&unread=true",
 		"/account?section=messages", "/account?section=messages&message=" + id, "/account?section=audit&record=" + id,
 		"/system/organizations?node=" + id, "/system/registrations?action=create",
 		"/system/registrations/" + id + "?view=directory", "/system/accounts/" + id + "?action=alias",
@@ -73,6 +75,8 @@ func TestConsoleRouteInventory(t *testing.T) {
 		"/account/", "/system/accounts/missing", "/orgs/" + id + "/missing",
 		"/account/requests/" + id + "?code=redacted", "/account?return=%2Fsystem",
 		"/account?section=management", "/account?section=messages&message=missing",
+		"/account?view=other", "/account?view=profile&section=audit", "/account?view=profile&view=profile",
+		"/account?unread=true", "/account/messages?kind=other",
 		"/account?section=messages&message=" + id + "&message=" + id,
 		"/account/audit?record=bad", "/account/audit?tab=management",
 		"/organizations?org=" + id + "&org=" + id, "/system/audit?task=%2f", "/system/audit#fragment",
@@ -85,6 +89,7 @@ func TestConsoleRouteInventory(t *testing.T) {
 		}
 	}
 	if !CrossBaseReturnPath("/account/audit?record="+id) || !CrossBaseReturnPath("/account?section=messages&message="+id) ||
+		!CrossBaseReturnPath("/account?view=profile") || CrossBaseReturnPath("/account?view=security") ||
 		CrossBaseReturnPath("/system/audit?tab=personal") {
 		t.Fatal("unexpected return target for a restricted session")
 	}

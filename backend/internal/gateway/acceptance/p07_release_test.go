@@ -158,6 +158,7 @@ func TestP07Baseline10UpgradeRollback(t *testing.T) {
 		t.Fatal("P07 migration did not reach baseline 11")
 	}
 	applyMigration(t, db, p08Migration)
+	applyMigration(t, db, subjectAvatarMigration)
 	installP07BusinessSQL(t, business, filepath.Join("..", "..", "..", "appdirectory", "upgrade-p08.sql"))
 	installP07BusinessSQL(t, mirrorBusiness, filepath.Join("..", "..", "..", "appdirectory", "upgrade-p08.sql"))
 	if me := p06Me(t, s, f.user); me.ID != f.owner.ID || me.TimeZone != "Etc/GMT-8" {

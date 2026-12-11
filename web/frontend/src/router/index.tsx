@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, matchPath, matchRoutes, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { createBrowserRouter, createRoutesFromElements, Link, matchPath, matchRoutes, Navigate, Outlet, Route, RouterProvider, useLocation } from 'react-router';
 import LoginRounded from '@mui/icons-material/LoginRounded';
+import SessionWarning from '../components/common/SessionWarning';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -9,27 +10,33 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTranslation } from 'react-i18next';
 import { Failure } from '../components/common/Feedback';
-import { PageSkeleton } from '../components/common/PageContainer';
-import { WorkspaceLinksSkeleton } from '../components/common/WorkspaceLinks';
+import PageContainer, { PageSkeleton } from '../components/common/PageContainer';
 import { pageMeta } from '../config/pageMeta';
 import DashboardTheme from '../theme/dashboard/DashboardTheme';
 import AccountMenu from '../layouts/AccountMenu';
-import DutyMenu from '../layouts/DutyMenu';
 import MessageButton from '../layouts/MessageButton';
 import AuthLayout from '../layouts/AuthLayout';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { dashboardNavigation } from '../layouts/navigation';
 import SignIn from '../views/auth/SignIn';
 import SignOut from '../views/auth/SignOut';
-import { ChangePassword, ConfirmEmail, ManageEmail, Recovery, RedeemCredential } from '../views/auth/Credentials';
-import Overview from '../views/public/Overview';
-import Manual from '../views/public/Manual';
-import { PlatformSession, useSession, useSessionState } from './session';
-import { OrganizationPicker, OrganizationWorkspace, SystemWorkspace } from './workspaces';
+import NotFound from '../views/public/NotFound';
+import { UnreadMessagesProvider } from '../hooks/useUnreadMessages';
+import { useWorkbenchSummary } from '../hooks/useWorkbenchSummary';
+import { UnsavedChangesProvider } from '../hooks/useUnsavedChanges';
+import { PlatformSession, useDashboardIdentity, useSession, useSessionState } from './session';
+import { OrganizationWorkspace, SystemWorkspace } from './workspaces';
 import { loginDestination } from './loginDestination';
 
+const Overview = lazy(() => import('../views/public/Overview'));
+const Manual = lazy(() => import('../views/public/Manual'));
+const OrganizationPicker = lazy(() => import('./OrganizationPicker'));
+const ChangePassword = lazy(() => import('../views/auth/Credentials').then(({ ChangePassword }) => ({ default: ChangePassword })));
+const ConfirmEmail = lazy(() => import('../views/auth/Credentials').then(({ ConfirmEmail }) => ({ default: ConfirmEmail })));
+const ManageEmail = lazy(() => import('../views/auth/Credentials').then(({ ManageEmail }) => ({ default: ManageEmail })));
+const Recovery = lazy(() => import('../views/auth/Credentials').then(({ Recovery }) => ({ default: Recovery })));
+const RedeemCredential = lazy(() => import('../views/auth/Credentials').then(({ RedeemCredential }) => ({ default: RedeemCredential })));
 const Register = lazy(() => import('../views/auth/Register'));
-const IntegrationDocument = lazy(() => import('../views/public/IntegrationDocument'));
 const Account = lazy(() => import('../views/management/Account'));
 const OrganizationBrowser = lazy(() => import('../views/management/OrganizationBrowser'));
 const PersonalApplications = lazy(() => import('../views/management/PersonalApplications'));
@@ -47,60 +54,90 @@ const Legacy = lazy(() => import('./legacy'));
 const publicDashboardPages = [
   { path: '/', element: <Overview /> },
   { path: 'manual', element: <Manual /> },
-  ...(['identity', 'organization', 'applications', 'integration'] as const).map((topic) =>
-    ({ path: 'manual/' + topic, element: <Manual topic={topic} /> })),
-  { path: 'manual/integration/guide', element: <IntegrationDocument document="guide" /> },
-  { path: 'manual/integration/protocol', element: <IntegrationDocument document="protocol" /> },
 ];
 
 function Dashboard() {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'navigation', 'auth']);
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('sm'));
-  const { pathname, hash } = useLocation();
+  const { pathname, search } = useLocation();
   const state = useSessionState();
   const publicPage = matchRoutes(publicDashboardPages, pathname) !== null;
   const session = state.status === 'authenticated' ? state.session : undefined;
-  if (!publicPage && !session) return <RequireSession />;
   const restricted = session?.me.kind === 'cross_base';
+  const frame = useDashboardIdentity();
+  const unreadScope = frame?.me.navigation_scope;
+  const unreadRestricted = frame?.me.kind === 'cross_base';
+  const organizationSummary = useWorkbenchSummary(frame?.actingOrgId ? 'organization' : null, frame?.actingOrgId);
+  const systemSummary = useWorkbenchSummary(frame?.me.system_admin ? 'system' : null);
+  const online = useSyncExternalStore(subscribeConnectivity, () => navigator.onLine);
+  if (!publicPage && !session && state.status !== 'checking') return <RequireSession />;
   if (restricted && !publicPage && pathname !== '/account' && pathname !== '/account/applications' && pathname !== '/account/audit') {
-    return <Navigate to="/account/applications" replace />;
+    return <Navigate to="/account/applications?notice=restricted" replace />;
   }
 
   const acting = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
   const authorized = session?.me.duties.some((duty) => duty.organization_id === acting);
-  const navigation = dashboardNavigation(session?.me, session?.actingOrgId, state.status === 'anonymous');
+  const navigation = dashboardNavigation(frame?.me, frame?.actingOrgId, state.status === 'anonymous',
+    organizationSummary.data?.counts.approvals_actionable, systemSummary.data?.counts.approvals_actionable);
   const scope = authorized ? 'organization' : session?.me.system_admin && matchPath('/system/*', pathname) ? 'system' : undefined;
-  const systemLinks = matchPath('/system', pathname) ? navigation.find((group) => group.id === 'system')?.items : undefined;
   const signIn = t('actions.signIn');
   const signInAvailable = state.status === 'anonymous' || state.status === 'unavailable';
-  return (
-    <DashboardTheme>
-      <DashboardLayout navigation={navigation}
-        actions={session ? <>{!restricted && <DutyMenu />}<MessageButton key={session.me.navigation_scope} restricted={restricted ?? false} /><AccountMenu /></> : signInAvailable && (wide ? (
+  const layout = (
+      <DashboardLayout navigation={navigation} duties={Boolean(frame?.me.duties.length)}
+        actions={frame ? <><MessageButton restricted={unreadRestricted} /><AccountMenu /></> : signInAvailable && (wide ? (
           <Button href="/platform/login" variant="contained" size="small">{signIn}</Button>
         ) : (
           <Tooltip title={signIn}>
             <IconButton aria-label={signIn} href="/platform/login" size="small"><LoginRounded /></IconButton>
           </Tooltip>
         ))}>
-        <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} scope={scope}>
-          {systemLinks && <WorkspaceLinksSkeleton count={systemLinks.length} />}
-        </PageSkeleton>}>
-          {pathname === '/' && hash === '#onboarding' ? <Navigate to="/manual/integration" replace /> : (
-            <Outlet key={session && !publicPage ? session.me.navigation_scope : undefined} />
-          )}
+        {!online && <Alert severity="warning">{t('feedback.offline')}</Alert>}
+        {session && !publicPage && <SessionWarning />}
+        {restricted && pathname === '/account/applications' && new URLSearchParams(search).get('notice') === 'restricted' &&
+          <Alert severity="warning">{t('navigation:scope.restrictedLink')}</Alert>}
+        <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} scope={scope} />}>
+          {!publicPage && state.status === 'checking' ? <PageSkeleton label={t('auth:session.verifying')} />
+            : <Outlet key={session && !publicPage ? session.me.navigation_scope : undefined} />}
         </Suspense>
       </DashboardLayout>
-    </DashboardTheme>
   );
+  return <DashboardTheme>
+    <UnreadMessagesProvider key={unreadScope} restricted={unreadRestricted} enabled={Boolean(unreadScope)}>{layout}</UnreadMessagesProvider>
+  </DashboardTheme>;
+}
+
+function subscribeConnectivity(listener: () => void) {
+  window.addEventListener('online', listener);
+  window.addEventListener('offline', listener);
+  return () => {
+    window.removeEventListener('online', listener);
+    window.removeEventListener('offline', listener);
+  };
+}
+
+function AccountPage() {
+  const { t } = useTranslation('navigation');
+  const { me } = useSession();
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  const restricted = me.kind === 'cross_base';
+  const valid = new URLSearchParams(loginDestination('/account', search).split('?')[1]);
+  const invalid = params.size !== valid.size || [...params].some(([key, value]) => valid.get(key) !== value);
+  if (invalid) return <PageContainer title={t('pages.account')}>
+    <Alert severity="warning" action={<Button color="inherit" component={Link} to={restricted ? '/account?view=profile' : '/account'}>{t('pages.account')}</Button>}>
+      {t('scope.invalidAccountLink')}
+    </Alert>
+  </PageContainer>;
+  if (restricted && params.get('view') === 'security') return <Navigate to="/account/applications?notice=restricted" replace />;
+  return <Account />;
 }
 
 function RequireSession() {
   const { t } = useTranslation(['auth', 'common']);
   const { pathname, search } = useLocation();
   const state = useSessionState();
-  if (state.status === 'authenticated') return <Outlet key={state.session.me.id} />;
+  if (state.status === 'authenticated') return <Outlet key={state.session.me.navigation_scope} />;
   if (state.status === 'checking') return <PageSkeleton label={t('session.verifying')} />;
   if (state.status === 'unavailable') {
     return <AuthLayout title={t('session.unavailable')}><Failure error={state.error} retry={state.retry} /></AuthLayout>;
@@ -132,19 +169,23 @@ function PrivateCredential({ email }: { email?: boolean }) {
   return email ? <ManageEmail email={me.email} code={emailCode} /> : <ChangePassword />;
 }
 
-export default function AppRoutes() {
-  const { t } = useTranslation(['common', 'navigation']);
-  if (pageMeta('login-interaction')) return <SignIn />;
-  if (pageMeta('logout-confirmation')) return <SignOut />;
+function RouteFailure() {
+  const { t } = useTranslation('common');
+  return <AuthLayout title={t('feedback.pageFailed')}>
+    <Button onClick={() => location.reload()}>{t('actions.refresh')}</Button>
+    <Button href="/">{t('actions.backToOverview')}</Button>
+  </AuthLayout>;
+}
 
-  return (
-    <BrowserRouter>
-      <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} />}>
-        <Routes>
-          <Route element={<PlatformSession />}>
+const login = Boolean(pageMeta('login-interaction'));
+const logout = Boolean(pageMeta('logout-confirmation'));
+const notFound = pageMeta('page-status') === '404';
+const router = login || logout || notFound ? undefined : createBrowserRouter(createRoutesFromElements(
+        <>
+          <Route element={<UnsavedChangesProvider><PlatformSession /></UnsavedChangesProvider>} errorElement={<RouteFailure />}>
             <Route element={<Dashboard />}>
               {publicDashboardPages.map(({ path, element }) => <Route key={path} path={path} element={element} />)}
-              <Route path="account" element={<Account />} />
+              <Route path="account" element={<AccountPage />} />
               <Route path="account/audit" element={<Audit />} />
               <Route path="account/requests/:requestId?" element={<Approvals />} />
               <Route path="account/messages/:messageId?" element={<Messages />} />
@@ -198,9 +239,14 @@ export default function AppRoutes() {
               <Route path="credentials/email" element={<PrivateCredential email />} />
             </Route>
           </Route>
-          <Route path="*" element={<AuthLayout title={t('navigation:pages.notFound')}><Button href="/">{t('actions.backToOverview')}</Button></AuthLayout>} />
-        </Routes>
-      </Suspense>
-    </BrowserRouter>
-  );
+          <Route path="*" element={<NotFound />} />
+        </>
+));
+
+export default function AppRoutes() {
+  const { t } = useTranslation('common');
+  if (login) return <SignIn />;
+  if (logout) return <SignOut />;
+  if (notFound) return <NotFound />;
+  return <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} />}><RouterProvider router={router!} /></Suspense>;
 }

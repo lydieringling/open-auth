@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
@@ -44,6 +45,18 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		t.Fatal("administrator session is missing")
 	}
 	requestJSON(t, newBrowser(t), origin, "GET", "/v1/management/me", "", nil, nil, 401)
+	const summaryPath = "/v1/management/summary?scope="
+	workbench := func(actor *http.Client, query string) platform.WorkbenchSummary {
+		t.Helper()
+		var out platform.WorkbenchSummary
+		requestJSON(t, actor, origin, "GET", summaryPath+query, "", nil, &out, 200)
+		if out.GeneratedAt.IsZero() {
+			t.Fatal("workbench summary lacks generation time")
+		}
+		return out
+	}
+	requestJSON(t, newBrowser(t), origin, "GET", summaryPath+"personal", "", nil, nil, 401)
+	requestJSON(t, admin, origin, "GET", summaryPath+"organization", "", nil, nil, 400)
 
 	newPerson := func(actor *http.Client, org uuid.UUID, name, email string) operation.Result {
 		var out operation.Result
@@ -63,6 +76,11 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		requestJSON(t, newBrowser(t), origin, "POST", "/v1/credentials/actions/redeem", key, map[string]any{"action_code": code, "new_password": password}, nil, status)
 	}
 	candidate := newPerson(admin, uuid.Nil, "基地管理员", "")
+	var systemActivations platform.Page[platform.PendingActivation]
+	requestJSON(t, admin, origin, "GET", "/v1/management/accounts/activations", "", nil, &systemActivations, 200)
+	if got := workbench(admin, "system").Counts["activations_actionable"]; got != 1 || got != int64(len(systemActivations.Data)) {
+		t.Fatalf("activation summary %d disagrees with queue %d", got, len(systemActivations.Data))
+	}
 	invitePass := testSecret(24)
 	initial := issue(admin, candidate.ID, uuid.Nil, adminPassword, "activate", uuid.NewString())
 	redeem(initial.Action, invitePass, "", 200)
@@ -80,7 +98,14 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		}, nil, status)
 	}
 	decision(admin, invite.ID, uuid.Nil, "system", "approve", 1, 409)
+	beforeAcceptance := workbench(admin, "system").Counts
+	if beforeAcceptance["pending_base_invitations"] != 1 || beforeAcceptance["approvals_actionable"] != 0 {
+		t.Fatalf("unaccepted invitation was counted as actionable: %+v", beforeAcceptance)
+	}
 	decision(baseAdmin, invite.ID, uuid.Nil, "", "accept", 1, 200)
+	if got := workbench(admin, "system").Counts["approvals_actionable"]; got != 1 {
+		t.Fatalf("accepted invitation is missing from actionable queue count: %d", got)
+	}
 	decision(admin, invite.ID, uuid.Nil, "system", "approve", 2, 200)
 	var baseMe platform.Me
 	requestJSON(t, baseAdmin, origin, "GET", "/v1/management/me", "", nil, &baseMe, 200)
@@ -90,6 +115,11 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	}
 
 	employee := newPerson(baseAdmin, base, "组织成员", "")
+	organizationSummary := workbench(baseAdmin, "organization&acting_org_id="+base.String())
+	if organizationSummary.Scope.Org == nil || *organizationSummary.Scope.Org != base || organizationSummary.Counts["members_direct"] != 1 ||
+		organizationSummary.Counts["activations_actionable"] != 1 {
+		t.Fatalf("organization summary has incorrect scope or counts: %+v", organizationSummary)
+	}
 	key := uuid.NewString()
 	activation := issue(baseAdmin, employee.ID, base, invitePass, "activate", key)
 	again := issue(baseAdmin, employee.ID, base, invitePass, "activate", key)
@@ -157,6 +187,72 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	redeem(workerAction.Action, workerPass, "", 200)
 	workerBrowser := newBrowser(t)
 	loginBrowser(t, workerBrowser, origin, worker.Login, workerPass, nil)
+	requestJSON(t, workerBrowser, origin, "GET", summaryPath+"system", "", nil, nil, 403)
+	requestJSON(t, employeeBrowser, origin, "GET", summaryPath+"organization&acting_org_id="+group.String(), "", nil, nil, 403)
+	var workerMe platform.Me
+	requestJSON(t, workerBrowser, origin, "GET", "/v1/management/me", "", nil, &workerMe, 200)
+	if len(workerMe.Memberships) != 1 || workerMe.Memberships[0].Org != group {
+		t.Fatalf("missing fixture source membership: %+v", workerMe.Memberships)
+	}
+	var transfer operation.Result
+	requestJSON(t, workerBrowser, origin, "POST", "/v1/management/membership-requests", "", map[string]any{
+		"kind": "transfer", "target_org_id": department, "old_membership_id": workerMe.Memberships[0].ID, "reason": "验收影响预览",
+	}, &transfer, 200)
+	var targetQueue platform.Page[platform.RequestView]
+	requestJSON(t, employeeBrowser, origin, "GET", "/v1/management/requests/page?actionable=true&acting_org_id="+department.String(), "", nil, &targetQueue, 200)
+	targetCount := workbench(employeeBrowser, "organization&acting_org_id="+department.String()).Counts["approvals_actionable"]
+	if targetCount != 1 || targetCount != int64(len(targetQueue.Data)) || targetQueue.Data[0].Impact != nil {
+		t.Fatalf("incorrect target queue count or list projection: %d, %+v", targetCount, targetQueue.Data)
+	}
+	future := url.QueryEscape(time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
+	requestJSON(t, employeeBrowser, origin, "GET", "/v1/management/requests/page?from="+future+"&acting_org_id="+department.String(), "", nil, &targetQueue, 200)
+	if len(targetQueue.Data) != 0 {
+		t.Fatalf("creation-time filter returned past requests: %+v", targetQueue.Data)
+	}
+	requestJSON(t, employeeBrowser, origin, "GET", "/v1/management/requests/page?from=invalid&acting_org_id="+department.String(), "", nil, nil, 400)
+	workDetail := "/v1/management/requests?view=work&request_id=" + transfer.ID.String() + "&acting_org_id="
+	var targetDetail, sourceDetail, selfDetail []platform.RequestView
+	requestJSON(t, employeeBrowser, origin, "GET", workDetail+department.String(), "", nil, &targetDetail, 200)
+	if len(targetDetail) != 1 || targetDetail[0].Impact == nil || targetDetail[0].Impact.OldMembership != nil ||
+		targetDetail[0].Impact.RetainedMemberships != nil || targetDetail[0].Login != "" || targetDetail[0].StepsScope != "workspace" ||
+		len(targetDetail[0].Steps) != 1 || targetDetail[0].Steps[0].Side != "target" {
+		t.Fatalf("target side leaked another organization's approval or relationship: %+v", targetDetail)
+	}
+	requestJSON(t, leadBrowser, origin, "GET", workDetail+group.String(), "", nil, &sourceDetail, 200)
+	if len(sourceDetail) != 1 || sourceDetail[0].Impact == nil || sourceDetail[0].Impact.OldMembership == nil ||
+		*sourceDetail[0].Impact.OldMembership != workerMe.Memberships[0].ID || sourceDetail[0].ExpiresAt.IsZero() {
+		t.Fatalf("source side lacks its own change preview: %+v", sourceDetail)
+	}
+	pendingTransfer := func() bool {
+		t.Helper()
+		var page platform.Page[platform.RequestView]
+		requestJSON(t, workerBrowser, origin, "GET", "/v1/management/requests/page?view=personal&state=pending", "", nil, &page, 200)
+		return len(page.Data) == 1 && page.Data[0].ID == transfer.ID
+	}
+	selfPath := "/v1/management/requests?view=personal&request_id=" + transfer.ID.String()
+	requestJSON(t, workerBrowser, origin, "GET", selfPath, "", nil, &selfDetail, 200)
+	if len(selfDetail) != 1 || selfDetail[0].Impact == nil || selfDetail[0].Impact.RetainedMemberships == nil ||
+		len(*selfDetail[0].Impact.RetainedMemberships) != 0 || len(selfDetail[0].Steps) != 2 || !pendingTransfer() ||
+		workbench(workerBrowser, "personal").Counts["requests_pending"] != 1 {
+		t.Fatalf("applicant's progress or relation preview is incorrect: %+v", selfDetail)
+	}
+	decision(leadBrowser, transfer.ID, group, "source", "approve", 1, 200)
+	if workbench(leadBrowser, "organization&acting_org_id="+group.String()).Counts["approvals_actionable"] != 0 ||
+		workbench(employeeBrowser, "organization&acting_org_id="+department.String()).Counts["approvals_actionable"] != 1 {
+		t.Fatal("source decision did not refresh each scope's actionable count")
+	}
+	if !pendingTransfer() {
+		t.Fatal("partial approval removed a pending transfer")
+	}
+	decision(workerBrowser, transfer.ID, uuid.Nil, "", "withdraw", 2, 200)
+	if pendingTransfer() {
+		t.Fatal("withdrawn transfer remained on the pending page")
+	}
+	selfDetail = nil
+	requestJSON(t, workerBrowser, origin, "GET", selfPath, "", nil, &selfDetail, 200)
+	if len(selfDetail) != 1 || selfDetail[0].State != "withdrawn" || selfDetail[0].Impact != nil || workbench(workerBrowser, "personal").Counts["requests_pending"] != 0 {
+		t.Fatalf("terminal request presented pending impact or count: %+v", selfDetail)
+	}
 	var scopedMembers platform.MembersPage
 	needle := url.QueryEscape(worker.Login)
 	requestJSON(t, baseAdmin, origin, "GET", "/v1/management/accounts?acting_org_id="+base.String()+"&q="+needle, "", nil, &scopedMembers, 200)

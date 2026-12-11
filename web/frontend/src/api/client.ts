@@ -5,6 +5,7 @@ export class ApiError extends Error {
 }
 
 export const sessionExpiredEvent = 'open-auth-session-expired';
+export const workbenchChangedEvent = 'open-auth-workbench-changed';
 
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init });
@@ -55,6 +56,9 @@ async function mutation<T>(path: string, method: string, key: string, body: Body
     method, body, signal,
     headers: { ...headers, 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
   });
+  if (/^\/management\/(?:membership-requests|requests|accounts|memberships|duties|organizations|registrations)(?:\/|$)/.test(path)) {
+    window.dispatchEvent(new Event(workbenchChangedEvent));
+  }
   return response.status === 204 ? undefined as T : response.json();
 }
 

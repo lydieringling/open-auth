@@ -33,6 +33,7 @@ type LifecycleInput struct {
 	LaunchURI    jsontext.Value `json:"launch_uri,omitempty"`
 	TTL          *uint32        `json:"ttl_seconds"`
 	SyncDisplay  *bool          `json:"sync_display_name"`
+	SyncAvatar   *bool          `json:"sync_avatar,omitzero"`
 	SyncTimeZone *bool          `json:"sync_time_zone"`
 	CloseAt      *time.Time     `json:"close_at"`
 }
@@ -50,7 +51,7 @@ func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uu
 		at := in.CloseAt.UTC().Truncate(time.Microsecond)
 		in.CloseAt = &at
 	}
-	settings := in.Name != nil || in.Redirect != nil || len(in.LaunchURI) > 0 || in.TTL != nil || in.SyncDisplay != nil || in.SyncTimeZone != nil
+	settings := in.Name != nil || in.Redirect != nil || len(in.LaunchURI) > 0 || in.TTL != nil || in.SyncDisplay != nil || in.SyncAvatar != nil || in.SyncTimeZone != nil
 	if in.Version == 0 || !operation.ValidReason(in.Reason) || (in.CloseAt != nil) != (in.Action == "schedule_close") ||
 		settings != (in.Action == "configure") {
 		return operation.Result{}, engine.ErrInput
@@ -108,8 +109,8 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 		publish = false
 		_, err = tx.ExecContext(ctx, `UPDATE app_registration SET branding_version=branding_version+IF(name<>COALESCE(?,name),1,0),
 			name=COALESCE(?,name),ttl_seconds=COALESCE(?,ttl_seconds),sync_display_name=COALESCE(?,sync_display_name),
-			sync_time_zone=COALESCE(?,sync_time_zone),launch_uri=IF(?,?,launch_uri),version=version+1
-			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, in.SyncTimeZone, len(in.LaunchURI) > 0, launch, r.id[:])
+			sync_avatar=COALESCE(?,sync_avatar),sync_time_zone=COALESCE(?,sync_time_zone),launch_uri=IF(?,?,launch_uri),version=version+1
+			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, in.SyncAvatar, in.SyncTimeZone, len(in.LaunchURI) > 0, launch, r.id[:])
 	case "pause", "resume":
 		active := in.Action == "resume"
 		if active && r.state != "paused" || !active && r.state != "active" {

@@ -25,7 +25,10 @@ import OperationContent from '../../components/common/OperationContent';
 import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
+import { UserName } from '../../components/common/UserAvatar';
 import WorkspaceLinks from '../../components/common/WorkspaceLinks';
+import WorkbenchMetrics from '../../components/common/WorkbenchMetrics';
+import { useWorkbenchSummary } from '../../hooks/useWorkbenchSummary';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useResource } from '../../hooks/useResource';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
@@ -70,6 +73,7 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
   const { me, reload: reloadSession } = useSession();
   const system = workspace.kind === 'system';
   const { actingOrgId, root } = workspace;
+  const summary = useWorkbenchSummary(!system && !child ? 'organization' : null, actingOrgId);
   const navigate = useNavigate();
   const notifications = useNotifications();
   const [params] = useSearchParams();
@@ -98,7 +102,7 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
     ...(archive ? [{ id: 'archive', label: t('organizations.actions.archive'), icon: <ArchiveOutlined />, color: 'error' as const,
       onClick: () => void navigate(recordPath(path, { action: 'archive' })) }] : []),
   ];
-  const refresh = () => { query.reload(); reloadSession(); setRevision((value) => value + 1); };
+  const refresh = () => { query.reload(); reloadSession(); summary.reload(); setRevision((value) => value + 1); };
   const finish = (value: Result) => {
     refresh();
     setResult(value);
@@ -125,6 +129,12 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
       parent={edit ? { title, path } : parent} ancestors={edit ? [parent] : []} onRefresh={refresh}>
       <Resource query={query} loadingShape="fields">{(row) => allowed && (!action || edit) ? (
         <Stack spacing={2}>
+          {showPending && !action && <WorkbenchMetrics items={[
+            { title: t('navigation:entry.actionableApprovals'), value: summary.data?.counts.approvals_actionable, to: root + '/approvals' },
+            { title: t('navigation:pages.members'), value: summary.data?.counts.members_direct, to: root + '/members' },
+            { title: t('navigation:entry.activeChildren'), value: summary.data?.counts.children_organizations },
+            { title: t('navigation:pages.duties'), value: summary.data?.counts.duties_active, to: root + '/duties' },
+          ]} />}
           <RecordFields fields={[
             { label: t('workspace.path'), value: row.path.map((node) => node.name).join(' / ') },
             { label: t('organizations.organization.kind'), value: label(row.kind) },
@@ -195,7 +205,9 @@ function PendingApprovals({ actingOrgId, path }: { actingOrgId: string; path: st
           {pending.map((row) => <ListItem key={row.id + ':' + row.side} disablePadding divider>
             <ListItemButton component={Link} to={path + '/' + row.id + '/' + row.side} sx={{ px: 1, gap: 1 }}>
               <ListItemText primary={t('approvals.requestSummary', { kind: label(row.kind), organization: row.organization })}
-                secondary={[row.applicant, label(row.side)].filter(Boolean).join(' · ')} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
+                secondary={row.applicant ? <UserName user={{ display_name: row.applicant, avatar_thumbnail: row.avatar_thumbnail }}
+                  label={[row.applicant, label(row.side)].filter(Boolean).join(' · ')} /> : label(row.side)}
+                sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
               <ChevronRightRounded fontSize="small" color="action" />
             </ListItemButton>
           </ListItem>)}
@@ -222,7 +234,7 @@ function ChildDuty({ target, path, edit }: { target: string; path: string; edit?
       <Resource query={query} loadingShape="fields">{(duties) => (
         <>
           {duties.length ? <List disablePadding dense>{duties.map((duty) => <ListItem key={duty.id} disableGutters divider>
-            <ListItemText primary={duty.display_name} sx={{ overflowWrap: 'anywhere' }} />
+            <UserName user={{ display_name: duty.display_name, avatar_thumbnail: duty.avatar_thumbnail }} />
           </ListItem>)}</List> : <Typography variant="body2" color="text.secondary">{t('workspace.noDuties')}</Typography>}
         </>
       )}</Resource>

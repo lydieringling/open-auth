@@ -56,6 +56,21 @@ func (g routes) registerManagement(register registerRoute) {
 	register("GET "+api+"/management/me/applications", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.Applications.PersonalApplications, r.Context(), a)
 	}))
+	register("GET "+api+"/management/me/applications/{id}/logo", g.authenticated(false, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil || id == uuid.Nil || !httpx.ValidForm(r.URL.Query(), "v") {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		dbx.RequestAudit(r.Context()).Registration = id
+		img, err := p.Applications.PersonalLogo(r.Context(), a, id)
+		if err != nil {
+			httpx.BusinessError(w, err)
+			return
+		}
+		httpx.WriteImage(w, img)
+	}))
 	register("POST "+api+"/management/me/applications/{id}/launch", g.authenticated(true, true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil || id == uuid.Nil || !httpx.ReadJSON(w, r, &struct{}{}) {

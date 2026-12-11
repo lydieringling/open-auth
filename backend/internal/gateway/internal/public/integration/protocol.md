@@ -20,18 +20,30 @@
 | POST /v2/application/admissions | 当前应用凭证，必填 `Idempotency-Key`，JSON `access_token` 和可选 `ttl_seconds` | issuer、sub、registration_id、stream_epoch、admitted_seq、admission_ref、confirmed_at、expires_at |
 | POST /v2/application/admissions/renew | 当前应用凭证，JSON `admission_ref` 传未过期原引用 | 当前资格允许时的新判定、引用及截止 |
 | GET /v2/application/status | 当前应用凭证 | 连接、实例和交付进度 |
-| GET /v2/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限和获准的展示字段。当前仍可用的主体可另行授权 `time_zone` |
+| GET /v2/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限及获准的显示名、头像缩略图和账户时区 |
 | GET /v2/application/branding | 当前应用凭证 | 本登记展示名称、是否有 Logo 及 branding_version |
 | PUT /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key、图片 | 替换本登记的 Logo，返回新版本 |
 | DELETE /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key | 清除本登记的 Logo |
 
 业务用户通过 issuer 与 sub 的组合建立稳定映射。共享业务会话需保留原准入水位和绝对期限，并处理连续撤销事件与对账。即时撤销作用于早于撤销水位的会话。断开平台时暂停新登录和续期，既有会话使用原截止且继续执行已知撤销。明确拒绝应用凭证时拒绝该凭证下的受保护访问。
 
-`time_zone` 是可选 IANA 时区，账户默认值为 `Etc/GMT-8`。该字段仅在本登记仍有授权、客户端有效且主体仍具准入资格时返回。偏好变化可通过下次查询获得。时间点继续使用 UTC 的 RFC 3339 格式交换。
-
 首次准入要求一个 `Idempotency-Key`，由 8 至 128 个 ASCII 字母、数字、点、下划线或短横线组成。缺少或无效时返回 `400 INVALID_REQUEST`。重试仍验证凭证、用户证明和当前资格，同登记同键同输入复用原准入引用及截止。当前资格允许时，同键更改输入返回 `409 IDEMPOTENCY_CONFLICT`。显示名按当前字段授权返回。
 
 Logo 是可选展示资源。PUT 上传 JPEG 或 PNG 二进制，限制 256 KiB、宽高各 1024 像素，平台验证并重编码。GET 返回与 branding_version 对应的强 ETag。更新和删除使用该值作为 If-Match。并发版本冲突返回 412，缺少前置条件返回 428。平台按当前应用凭证解析目标登记，应用无需提交登记标识或图片 URL。
+
+## 可选业务展示数据
+
+业务后端使用当前登记的应用凭证查询 `GET /v2/application/subjects/{sub}`。本登记从未准入过该主体时返回 404。已准入主体的成功响应包含 `sub`、`eligibility` 和十进制字符串 `instant_cutoff`。登记处于启用状态、OIDC 客户端启用且主体当前仍有资格时，才按下表逐项返回可选字段。三项授权默认关闭，彼此独立，均无需申请组织目录权限。
+
+| 响应字段 | 登记授权 | 取值与缺省处理 |
+| --- | --- | --- |
+| `display_name` | `sync_display_name` | 当前显示名，最多 160 个字符，可变且允许重名。缺省时使用应用内名称。 |
+| `avatar_thumbnail` | `sync_avatar` | JPEG 缩略图的标准 Base64 字符串，无 data URL 前缀。最长边 56 像素，最多 4096 个编码字符，解码后不超过 3 KiB。未上传、已清除、缺少缩略图或图片存储不可用时省略。 |
+| `time_zone` | `sync_time_zone` | 账户保存的 IANA 时区，初始值为 `Etc/GMT-8`。缺省时使用应用默认时区。时间点仍以 UTC 的 RFC 3339 格式交换。 |
+
+未获授权或不再满足返回条件时省略对应键。以最新成功响应替换本次展示数据，缺省时清除旧值。只用 `iss + sub` 关联登录主体，展示字段不能作为身份、资格或权限依据。主体查询不能代替准入和续期。
+
+显示名沿用准入、续期、显示名变更事件与对账的既有字段授权。头像和时区只通过上述单人查询提供，变更后按需重查。令牌、准入响应、事件、对账及组织目录均不增加图片或时区。
 
 ## 事件与对账
 

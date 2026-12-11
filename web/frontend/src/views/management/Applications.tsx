@@ -146,7 +146,7 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
           ...(kind === 'system' ? [{ field: 'client_id', headerName: t('applications.fields.clientId'), minWidth: 160 }] : []),
         ]}
         actions={kind === 'system' && <>
-          <Button component={Link} to="/manual/integration" variant="outlined">{t('public:manual.documents.title')}</Button>
+          <Button component={Link} to="/manual#integration" variant="outlined">{t('public:manual.documents.title')}</Button>
           <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(listPath, { action: 'create' })}>{t('applications.register.title')}</Button>
         </>} />
       {kind === 'system' && <CursorControls {...page} />}

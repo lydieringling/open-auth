@@ -6,6 +6,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { BRAND_ICON, BRAND_NAME } from '../config/brand';
 import { useSessionState } from '../router/session';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import AccountMenu from './AccountMenu';
 import AppHeader from './AppHeader';
 import { AuthContainer, SignInCard, SignUpCard } from './authTemplate';
@@ -18,12 +19,18 @@ export default function AuthLayout({ title, signUp, showAccountMenu = true, chil
   footer?: ReactNode;
 }) {
   const { t } = useTranslation('auth');
+  const { t: navigation } = useTranslation('navigation');
+  useDocumentTitle(title);
   const session = useSessionState();
   const Card = signUp ? SignUpCard : SignInCard;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
+      <Box component="a" href="#main-content" sx={{ position: 'absolute', top: 8, left: 8, zIndex: 'tooltip', p: 1,
+        bgcolor: 'background.paper', color: 'text.primary', transform: 'translateY(-150%)', '&:focus': { transform: 'none' } }}>
+        {navigation('skipToContent')}
+      </Box>
       <AppHeader actions={showAccountMenu && session.status === 'authenticated' && <AccountMenu />} />
-      <Box component="main" sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <AuthContainer>
           <Card variant="outlined">
             <Stack spacing={1}>

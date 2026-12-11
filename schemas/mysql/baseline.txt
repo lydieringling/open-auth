@@ -20,3 +20,4 @@
 020_application_directory.sql
 021_organization_source.sql
 022_member_information.sql
+023_subject_avatar.sql

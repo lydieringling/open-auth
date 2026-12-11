@@ -11,6 +11,7 @@ import RecordsGrid from '../../components/common/RecordsGrid';
 import OperationContent from '../../components/common/OperationContent';
 import RecordPage, { RecordMissing, recordPath } from '../../components/common/RecordPage';
 import StatusChip from '../../components/common/StatusChip';
+import { userColumn } from '../../components/common/UserAvatar';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
 import { useWorkspace } from '../../router/workspaceContext';
@@ -42,7 +43,7 @@ function DutyDirectory({ org }: { org: string }) {
       <Resource query={organization} loadingShape="fields">{(target) => target.state !== 'active' ? <RecordMissing /> : (
         <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
           {(finish) => <Resource query={duties}>{(data) => <ChangeDuty org={org} allowRemove={system}
-            duties={data.filter((row) => row.id !== me.id).map((row) => ({ id: row.membership_id, display_name: row.display_name }))}
+            duties={data.filter((row) => row.id !== me.id)}
             onConflict={refresh} onSuccess={finish} />}</Resource>}
         </OperationContent>
       )}</Resource>
@@ -60,7 +61,7 @@ function DutyDirectory({ org }: { org: string }) {
           {target.state === 'active' && <Typography variant="body2">{purpose}</Typography>}
           <RecordsGrid rows={duties.data ?? []} loading={duties.loading} error={duties.error} onRefresh={refresh}
             columns={[
-              { field: 'display_name', headerName: t('organizations.columns.administrator'), flex: 1, minWidth: 130 },
+              userColumn<Member>(t('organizations.columns.administrator')),
               { field: 'state', headerName: t('fields.state'), minWidth: 120, display: 'flex',
                 renderCell: ({ row }) => <Stack direction="row" spacing={0.5}><StatusChip state={row.state} />{row.frozen && <StatusChip state="frozen" />}</Stack> },
               { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },

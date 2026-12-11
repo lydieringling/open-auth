@@ -9,6 +9,14 @@ export interface LocalTime {
   instant?: string;
 }
 
+export function localTimeFor(instant: Date, timeZone: string): LocalTime {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, calendar: 'iso8601', numberingSystem: 'latn', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(instant).map(({ type, value }) => [type, value]));
+  return { value: `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`, instant: instant.toISOString() };
+}
+
 function wallClock(formatter: Intl.DateTimeFormat, instant: number) {
   const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]));
   return Date.parse(`${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`);

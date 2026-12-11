@@ -88,6 +88,38 @@ type BrowserSession struct {
 	Cookie, CSRF string
 	Expires      time.Time
 	CrossBase    bool
+	DefaultPath  string
+}
+
+func defaultWorkspace(ctx context.Context, tx *sql.Tx, accountID uuid.UUID, crossBase bool) (string, error) {
+	if crossBase {
+		return "/account/applications", nil
+	}
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM system_admin WHERE account_id=?)`, accountID[:]).Scan(&admin); err != nil {
+		return "", err
+	}
+	if admin {
+		return "/system", nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.org_id FROM admin_duty d JOIN organization o ON o.id=d.org_id
+		WHERE d.account_id=? AND d.live_slot=1 AND o.state='active' LIMIT 2`, accountID[:])
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	path := "/account"
+	if rows.Next() {
+		var orgID uuid.UUID
+		if err := rows.Scan(&orgID); err != nil {
+			return "", err
+		}
+		path = "/orgs/" + orgID.String()
+		if rows.Next() {
+			path = "/orgs"
+		}
+	}
+	return path, rows.Err()
 }
 
 func (p *Service) StartSession(ctx context.Context, login LoginFinish, result engine.ExchangeResult) (BrowserSession, error) {
@@ -141,6 +173,12 @@ func (p *Service) StartSession(ctx context.Context, login LoginFinish, result en
 	}
 	id := uuid.New()
 	session = BrowserSession{Cookie: secret.Opaque(), CSRF: secret.Opaque(), Expires: e.SessionExpiresAt, CrossBase: crossBase}
+	if login.ReturnPath == "" {
+		session.DefaultPath, err = defaultWorkspace(ctx, tx, e.AccountID, crossBase)
+		if err != nil {
+			return BrowserSession{}, err
+		}
+	}
 	fp, csrf := p.keys.Make("management-session", session.Cookie), p.keys.Make("management-csrf", session.CSRF)
 	_, err = tx.ExecContext(ctx, `INSERT INTO management_session (id,account_id,sid,issuance_id,fingerprint_version,cookie_digest,csrf_fingerprint_version,csrf_digest,
 		session_epoch,recovery_generation,authenticated_at,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?)`,

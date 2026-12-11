@@ -57,8 +57,48 @@ func (a *Avatars) write(ctx context.Context, db *sql.DB, id, account uuid.UUID, 
 	if err != nil {
 		return err
 	}
-	_, err = a.collection.InsertOne(ctx, avatar{ID: binaryID(id), Account: binaryID(account), Dataset: dataset, Image: img, Created: time.Now().UTC()})
+	doc := avatar{ID: binaryID(id), Account: binaryID(account), Dataset: dataset, Image: img, Created: time.Now().UTC()}
+	_, err = a.collection.InsertOne(ctx, doc)
+	// During rolling upgrades the previous strict validator rejects the new field.
+	var serverErr mongo.ServerError
+	if len(doc.Thumbnail) > 0 && errors.As(err, &serverErr) && serverErr.HasErrorCode(121) {
+		doc.Thumbnail = nil
+		_, err = a.collection.InsertOne(ctx, doc)
+	}
 	return err
+}
+
+// AvatarThumbnails uses only the account/blob pairs selected in an authorized
+// list query. A missing image or unavailable store must not block that list.
+func (p *Service) AvatarThumbnails(ctx context.Context, refs map[uuid.UUID]uuid.UUID) map[uuid.UUID][]byte {
+	if len(refs) == 0 || p.avatars == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	ids := make(bson.A, 0, len(refs))
+	for _, id := range refs {
+		ids = append(ids, binaryID(id))
+	}
+	rows, err := p.avatars.collection.Find(ctx, bson.M{"_id": bson.M{"$in": ids}},
+		options.Find().SetProjection(bson.M{"_id": 1, "account_id": 1, "thumbnail_jpeg": 1}))
+	if err != nil {
+		return nil
+	}
+	defer rows.Close(ctx)
+	out := make(map[uuid.UUID][]byte, len(refs))
+	for rows.Next(ctx) {
+		var blob avatar
+		if rows.Decode(&blob) != nil || blob.Account.Subtype != 4 || blob.ID.Subtype != 4 ||
+			len(blob.Thumbnail) == 0 || len(blob.Thumbnail) > imageasset.MaxThumbnailBytes {
+			continue
+		}
+		account, err := uuid.FromBytes(blob.Account.Data)
+		if id, ok := refs[account]; err == nil && ok && bytes.Equal(id[:], blob.ID.Data) {
+			out[account] = blob.Thumbnail
+		}
+	}
+	return out
 }
 
 func (a *Avatars) read(ctx context.Context, id, account uuid.UUID) (imageasset.Image, string) {
@@ -76,6 +116,48 @@ func (a *Avatars) read(ctx context.Context, id, account uuid.UUID) (imageasset.I
 		return blob.Image, "unavailable"
 	}
 	return blob.Image, "available"
+}
+
+// BackfillThumbnails is an offline, restartable migration. The serving identity
+// does not need permission to update existing objects.
+func (a *Avatars) BackfillThumbnails(ctx context.Context, db *sql.DB) (int64, error) {
+	dataset, err := a.dataset(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	missing := bson.M{"$exists": false}
+	cursor, err := a.collection.Find(ctx, bson.M{"dataset_id": dataset, "thumbnail_jpeg": missing},
+		options.Find().SetBatchSize(4))
+	if err != nil {
+		return 0, err
+	}
+	defer cursor.Close(ctx)
+	var updated int64
+	for cursor.Next(ctx) {
+		var blob avatar
+		if err := cursor.Decode(&blob); err != nil {
+			return updated, err
+		}
+		var live bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM avatar WHERE account_id=? AND blob_id=?)",
+			blob.Account.Data, blob.ID.Data).Scan(&live); err != nil {
+			return updated, err
+		}
+		if !live {
+			continue
+		}
+		img, err := imageasset.Normalize(blob.Bytes, blob.MediaType, imageasset.Avatar)
+		if err != nil || len(img.Thumbnail) == 0 {
+			return updated, errors.New("could not generate thumbnail for stored avatar")
+		}
+		result, err := a.collection.UpdateOne(ctx, bson.M{"_id": blob.ID, "account_id": blob.Account,
+			"dataset_id": dataset, "thumbnail_jpeg": missing}, bson.M{"$set": bson.M{"thumbnail_jpeg": img.Thumbnail}})
+		if err != nil {
+			return updated, err
+		}
+		updated += result.ModifiedCount
+	}
+	return updated, cursor.Err()
 }
 
 // Reap waits well beyond any live upload, and rechecks the authoritative pointer before deleting.

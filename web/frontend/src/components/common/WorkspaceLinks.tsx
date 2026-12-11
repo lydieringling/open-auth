@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
@@ -20,16 +20,14 @@ const linkBody = {
 } as const;
 
 function WorkspaceLinkCard({ title, path, icon, description }: WorkspaceLink) {
-  const titleId = useId();
-  const descriptionId = useId();
   return (
     <Card variant="outlined" sx={{ minWidth: 0 }}>
-      <CardActionArea component={Link} to={path} aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} sx={linkBody}>
+      <CardActionArea component={Link} to={path} sx={linkBody}>
         <Box sx={{ width: 36, height: 36, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 1,
           bgcolor: 'action.hover', color: 'text.primary' }}>{icon}</Box>
         <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
-          <Typography id={titleId} variant="subtitle2" sx={{ fontWeight: 600 }}>{title}</Typography>
-          {description && <Typography id={descriptionId} variant="caption" color="text.secondary">{description}</Typography>}
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{title}</Typography>
+          {description && <Typography variant="caption" color="text.secondary">{description}</Typography>}
         </Stack>
         <ArrowForwardRounded fontSize="small" color="action" />
       </CardActionArea>

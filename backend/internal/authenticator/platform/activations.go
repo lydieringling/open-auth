@@ -13,11 +13,21 @@ import (
 
 type PendingActivation struct {
 	Person
+	AvatarPreview
 	Kind            string     `json:"kind"`
 	ActivationState string     `json:"activation_state"`
 	Channel         string     `json:"channel,omitempty"`
 	MailState       string     `json:"mail_state,omitempty"`
 	ActionExpiresAt *time.Time `json:"action_expires_at,omitempty"`
+}
+
+var activationTargets = `target.state='pending' AND NOT target.frozen AND target.id<>?
+	AND NOT EXISTS(SELECT 1 FROM system_admin WHERE account_id=target.id)
+	AND ((? AND ? IS NULL) OR EXISTS(SELECT 1 FROM membership m WHERE m.account_id=target.id AND m.org_id=? AND m.live_slot=1))
+	AND (? OR (target.kind='standard' AND ` + organization.ManageAccountScope("?") + `))`
+
+func activationTargetArgs(a session.Actor, org uuid.UUID) []any {
+	return []any{a.ID[:], a.System, dbx.NullableID(org), org[:], a.System, org[:], org[:]}
 }
 
 func (p *Service) PendingActivations(ctx context.Context, a session.Actor, org uuid.UUID, cursor, state string) (Page[PendingActivation], error) {
@@ -39,6 +49,7 @@ func (p *Service) PendingActivations(ctx context.Context, a session.Actor, org u
 		return page, err
 	}
 	// Treat actions from issuers who have lost authority as absent.
+	args := append([]any{anchor.After[:]}, activationTargetArgs(a, org)...)
 	rows, err := tx.QueryContext(ctx, `WITH pending AS (
 		SELECT target.id,target.login_name,target.display_name,target.state,target.frozen,target.version,target.kind,
 			CASE WHEN ca.channel='in_person' OR mail.state='sent' THEN 'awaiting_recipient'
@@ -59,13 +70,11 @@ func (p *Service) PendingActivations(ctx context.Context, a session.Actor, org u
 						AND `+organization.ManageAccountScope("issued_duty.org_id")+`)
 				END))
 		LEFT JOIN mail_delivery mail ON mail.action_id=ca.id
-		WHERE target.id>? AND target.state='pending' AND NOT target.frozen AND target.id<>?
-		AND NOT EXISTS(SELECT 1 FROM system_admin WHERE account_id=target.id)
-		AND ((? AND ? IS NULL) OR EXISTS(SELECT 1 FROM membership m WHERE m.account_id=target.id AND m.org_id=? AND m.live_slot=1))
-		AND (? OR (target.kind='standard' AND `+organization.ManageAccountScope("?")+`))
-	) SELECT id,login_name,display_name,state,frozen,version,kind,activation_state,channel,mail_state,expires_at
-	FROM pending WHERE (?='' OR activation_state=?) ORDER BY id LIMIT ?`,
-		anchor.After[:], a.ID[:], a.System, dbx.NullableID(org), org[:], a.System, org[:], org[:], state, state, pageSize+1)
+		WHERE target.id>? AND `+activationTargets+`
+	) SELECT id,login_name,display_name,state,frozen,pending.version,kind,activation_state,channel,mail_state,expires_at,v.blob_id
+	FROM pending LEFT JOIN avatar v ON v.account_id=pending.id
+	WHERE (?='' OR activation_state=?) ORDER BY id LIMIT ?`,
+		append(args, state, state, pageSize+1)...)
 	if err != nil {
 		return page, err
 	}
@@ -74,9 +83,10 @@ func (p *Service) PendingActivations(ctx context.Context, a session.Actor, org u
 	for rows.Next() {
 		var item PendingActivation
 		if err := rows.Scan(&item.ID, &item.Login, &item.Display, &item.State, &item.Frozen, &item.Version, &item.Kind,
-			&item.ActivationState, &item.Channel, &item.MailState, &item.ActionExpiresAt); err != nil {
+			&item.ActivationState, &item.Channel, &item.MailState, &item.ActionExpiresAt, &item.avatarBlob); err != nil {
 			return page, err
 		}
+		item.avatarAccount = item.ID
 		page.Data = append(page.Data, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -94,5 +104,9 @@ func (p *Service) PendingActivations(ctx context.Context, a session.Actor, org u
 	if err := dbx.AuditRead(ctx, tx, a.ID, org, uuid.Nil, uuid.Nil, "pending_activations"); err != nil {
 		return page, err
 	}
-	return page, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return page, err
+	}
+	p.loadAvatars(ctx, len(page.Data), func(i int) *AvatarPreview { return &page.Data[i].AvatarPreview })
+	return page, nil
 }

@@ -7,6 +7,7 @@ import { ApiError, get, write } from '../../api/client';
 import type { Result } from '../../api/management';
 import { Failure } from '../common/Feedback';
 import { useDialogs } from '../../hooks/useDialogs/useDialogs';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 
 interface MutationFormProps {
   endpoint: string;
@@ -19,10 +20,12 @@ interface MutationFormProps {
   lookupReceipt?: boolean;
   confirm?: string;
   disabled?: boolean;
+  stickyAction?: boolean;
+  guardUnsaved?: boolean;
 }
 
 export default function MutationForm({
-  endpoint, method = 'POST', fields, children, action, onSuccess, onConflict, lookupReceipt, confirm, disabled,
+  endpoint, method = 'POST', fields, children, action, onSuccess, onConflict, lookupReceipt, confirm, disabled, stickyAction, guardUnsaved,
 }: MutationFormProps) {
   const { t } = useTranslation('common');
   const dialogs = useDialogs();
@@ -31,6 +34,8 @@ export default function MutationForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [uncertain, setUncertain] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(Boolean(guardUnsaved && (dirty || uncertain || busy)));
   useEffect(() => () => inFlight.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -61,6 +66,7 @@ export default function MutationForm({
       if (controller.signal.aborted) return;
       pending.current = null;
       setUncertain(false);
+      setDirty(false);
       form.reset();
       onSuccess(result);
     } catch (failure) {
@@ -81,7 +87,8 @@ export default function MutationForm({
   }
 
   return (
-    <Box component="form" onSubmit={submit} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+    <Box component="form" onSubmit={submit} onChange={guardUnsaved ? () => setDirty(true) : undefined}
+      sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       {error !== undefined && <Failure error={error} />}
       {uncertain && (
         <Alert severity="warning">
@@ -91,12 +98,14 @@ export default function MutationForm({
       <div inert={busy || uncertain}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</Box>
       </div>
-      <Button fullWidth variant="contained" type="submit" disabled={busy || (disabled && !uncertain)} sx={{
-        '&.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.disabledBackground',
-          backgroundImage: 'none', boxShadow: 'none', borderColor: 'divider' },
-      }}>
-        {busy ? t('feedback.processing') : uncertain ? t(lookupReceipt ? 'feedback.checkReceipt' : 'feedback.retrySubmit') : action}
-      </Button>
+      <Box sx={stickyAction ? { position: 'sticky', bottom: 0, zIndex: 1, bgcolor: 'background.paper', py: 1 } : undefined}>
+        <Button fullWidth variant="contained" type="submit" disabled={busy || (disabled && !uncertain)} sx={{
+          '&.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.disabledBackground',
+            backgroundImage: 'none', boxShadow: 'none', borderColor: 'divider' },
+        }}>
+          {busy ? t('feedback.processing') : uncertain ? t(lookupReceipt ? 'feedback.checkReceipt' : 'feedback.retrySubmit') : action}
+        </Button>
+      </Box>
     </Box>
   );
 }

@@ -88,6 +88,10 @@ func TestP05UpgradeBaseline6(t *testing.T) {
 	if len(approvals.Data) != 1 || approvals.Data[0].ID != request {
 		t.Fatal("existing approval stopped appearing in the live queue")
 	}
+	// Keep the historical session and approval assertions above, then query
+	// registrations with the schema required by the current gateway.
+	applyMigration(t, db, p08Migration)
+	applyMigration(t, db, subjectAvatarMigration)
 	var registrations []application.ApplicationView
 	requestJSON(t, admin, s.origin, http.MethodGet, "/v1/management/registrations?registration_id="+reg.String(), "", nil, &registrations, 200)
 	if len(registrations) != 1 || registrations[0].Redirect != s.origin+"/callback/existing" || registrations[0].LaunchURI != "" {

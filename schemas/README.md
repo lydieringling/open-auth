@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 12。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
+MySQL 基线版本 13。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -26,8 +26,10 @@ MySQL 基线版本 12。使用 MySQL 8.4 / InnoDB，空库按清单运行，最�
 | [020](mysql/020_application_directory.sql) | A 登记目录授权、事务日志与进度 | `app_directory`、`directory_clock`、`directory_outbox`、`app_directory_snapshot`、`app_directory_page` |
 | [021](mysql/021_organization_source.sql) | A 名册、职能、可见性、映射模式和时区 | `membership_revision`、`position_entry`、`position_assignment` 及账号、组织、登记、快登和目录扩展 |
 | [022](mysql/022_member_information.sql) | A 入职日期与成员知情 | `member_activity`，以及 `account`、`app_directory`、`platform_message`、`platform_notification_event`、`credential_action` 扩展 |
+| [023](mysql/023_subject_avatar.sql) | A 主体头像授权 | `app_registration.sync_avatar`，默认关闭 |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 | [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
+| [MongoDB 003](mongo/003_avatar_thumbnail.js) | P-09 授权名单头像 | `avatar_blob.thumbnail_jpeg`，可选 |
 
 领域含义与表内版本见 [S-11](../.docs/S-11-领域数据与一致性设计.md)、[A-02](../backend/internal/authenticator/.docs/A-02-存储与事务设计.md)和 [E-01](../backend/internal/engine/.docs/E-01-认证引擎接入设计.md)。
 
@@ -51,7 +53,14 @@ MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版�
 8. 版本 9 执行 [020](mysql/020_application_directory.sql)，核对版本 10 及既有登记默认预设 `legacy`。逐项核对原主体、应用绑定和 v1 交付水位。
 9. 对版本 10 完成登记预检，执行 [021](mysql/021_organization_source.sql)，核对版本 11 和原配对数据。空库及已有账户的时区默认为 `Etc/GMT-8`，原直属关系以迁移录入时刻和原业务有效期登记首版。首次开放名单和职位字段须显式授权。
 10. 对版本 11 执行 [022](mysql/022_member_information.sql)，核对版本 12、入职日期和历史本人审计。新字段授权默认关闭。
-11. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+11. 对版本 12 执行 [023](mysql/023_subject_avatar.sql)，核对版本 13 和各登记的展示字段授权。
+12. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+
+### 业务展示字段升级
+
+停止网关及写入任务并备份。确认 MySQL 基线为 12 后，在单个会话执行 [023](mysql/023_subject_avatar.sql)。该脚本可重跑，原登记的显示名和时区授权不变，头像授权初始关闭。核对基线 13 后启动配套网关和前端。业务应用无需变更目录库或重建同步水位。系统管理员在「接入配置」写入 `sync_avatar`，省略字段保留原值。网关用 Go 的 `golang.org/x/image/draw` 生成 JPEG 副本，读取历史图片需要 [MongoDB 003 和缩略图补齐](mongo/README.md#名单头像升级)。
+
+回退时隔离写入，恢复配对备份及原基线 12 构建，按恢复流程核对安全操作和水位。旧版不支持头像授权，回退前记录需在再次升级后复核的配置。
 
 ### P-08 配套发布与回退
 

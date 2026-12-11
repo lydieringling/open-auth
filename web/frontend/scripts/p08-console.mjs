@@ -80,9 +80,18 @@ try {
   await preview(desk).waitFor();
   await bell(desk).click();
   await desk.waitForURL(origin + '/account/messages');
+  await desk.getByRole('combobox', { name: '消息类型' }).click();
+  const filter = desk.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/v1/management/messages' && url.searchParams.get('kind') === 'member_change' && response.ok();
+  });
+  await desk.getByRole('option', { name: '个人信息变更', exact: true }).click();
+  assert((await (await filter).json()).data.every((message) => message.kind === 'member_change'));
+  await desk.waitForURL(origin + '/account/messages?kind=member_change');
   await desk.getByRole('main').getByRole('link', { name: /入职日期变更/ }).click();
   await asButton(desk, '标记为已读').click();
   await desk.getByRole('main').getByText('已读', { exact: true }).waitFor();
+  await desk.waitForFunction(() => document.activeElement?.textContent === '已读');
   await asButton(desk, '站内消息').waitFor();
   await desk.getByRole('link', { name: '查看本人审计记录' }).click();
   await desk.waitForURL(origin + '/account/audit?record=' + memberMessage.activity_id);
@@ -124,7 +133,7 @@ try {
   assert.equal((await narrow.request.get(origin + '/v1/management/messages')).status(), 403);
   assert.equal((await narrow.request.get(origin + '/v1/management/accounts')).status(), 403);
   await narrow.goto(origin + '/account/messages');
-  await narrow.waitForURL(origin + '/account/applications');
+  await narrow.waitForURL(origin + '/account/applications?notice=restricted');
 
   const memberAudit = await login(fixture.Member, 1440, '/account/audit?record=' + memberMessage.activity_id);
   await memberAudit.getByRole('heading', { name: '本人审计详情' }).waitFor();
@@ -141,11 +150,41 @@ try {
 
   const restrictedMessage = await login(fixture.Cross, 320, '/account?section=messages&message=' + own.id);
   await restrictedMessage.getByRole('main').getByText('P08 跨基地资料', { exact: true }).waitFor();
+  const restrictedProfile = await login(fixture.Cross, 320, '/account?view=profile');
+  await restrictedProfile.locator('input[name=name]').waitFor();
+  await restrictedProfile.reload();
+  await restrictedProfile.locator('input[name=name]').waitFor();
+
+  const directory = await login(fixture.Member, 320, '/account/organizations');
+  const organization = origin + '/account/organizations/' + fixture.DepartmentID;
+  await directory.getByRole('searchbox', { name: '搜索组织名称或 ID' }).fill('P08 浏览器部门');
+  await directory.getByRole('button', { name: new RegExp(fixture.DepartmentID) }).click();
+  await directory.waitForURL(organization);
+  const rosterSearch = directory.getByRole('searchbox', { name: '在本页按显示名筛选' });
+  await rosterSearch.fill('P08 浏览器成员');
+  await directory.getByText(/本页 \d+ 人，显示 1 人/).waitFor();
+  await asButton(directory, '返回组织树').click();
+  await asButton(directory, '定位我的组织').click();
+  await directory.getByRole('button', { name: /P08 浏览器部门/ }).click();
+  await directory.waitForFunction((name) => document.activeElement?.getAttribute('role') === 'treeitem' &&
+    document.activeElement?.textContent?.includes(name), 'P08 浏览器部门');
+  await asButton(directory, '打开组织详情').click();
+  await rosterSearch.waitFor();
+
+  await scopedAudit.goto(origin + '/system/audit');
+  await scopedAudit.locator('input[name=action]').fill('p09_audit_page_fixture');
+  await scopedAudit.getByRole('gridcell', { name: 'p09_audit_page_fixture', exact: true }).first().waitFor();
+  await scopedAudit.getByText('已载入 50 条审计记录', { exact: true }).waitFor();
+  await asButton(scopedAudit, '下一页').click();
+  await scopedAudit.getByText('已载入 1 条审计记录', { exact: true }).waitFor();
+  await asButton(scopedAudit, '上一页').click();
+  await scopedAudit.getByText('已载入 50 条审计记录', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('A02/A05/A06 visible-session polling, desktop and 320px preview, focus and dismissal, read status, personal audit link and cross-base gates passed');
   console.log('R03 both same-name registration IDs are visible in the inbox and audit details');
   console.log('The cross-base account sees the re-enable notice and both states in the linked audit');
   console.log('An anonymous page visit and sign-in preserve the hire-date form, personal and scoped audit details, and restricted message detail');
+  console.log('P09 organization search, roster page filter, tree focus and management audit cursor navigation passed');
 } finally {
   await browser.close();
 }

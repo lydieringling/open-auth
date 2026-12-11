@@ -21,3 +21,17 @@ OpenAuth 前端使用 React、TypeScript 和 Material UI 9.5.0。在本目录运
 - [F-01 §8 国际化规范、文案分区和语义键](.docs/F-01-注册与管理终端设计.md#8-前端国际化)
 - [FA-01 路由与接口映射](.docs/api/FA-01-终端接口消费域.md)
 - [系统架构](../../.docs/S-03-初版架构设计.md) · [配置、部署与运维](../../.docs/S-08-工程布局与部署单元.md)
+
+## 字体子集
+
+普通构建直接使用 [src/theme/fonts](src/theme/fonts) 中的 WOFF2 和 CSS。全页方案已确定采用同源 Noto Serif SC 和 `font-display: swap`。2026-12-13 重建得到界面 520、手册增量 119 个字形，数量随文案变化。界面常用字来自简体中文文案，手册额外字形来自 [任务正文](src/i18n/zh-CN/manual.md) 与后端嵌入的指南和协议。手册 CSS 随页面加载。两份 CSS 都排在 Fontsource 之后，以精确的 `unicode-range` 覆盖原始分片。未收录的汉字仍会按需请求原分片。
+
+仅在更新字库或需要合并新文案的常用字时重新生成。在本目录完成 `npm ci` 后，使用独立 Python 环境执行以下命令。普通构建与运行无需 Python。
+
+```sh
+python -m pip install fonttools==4.69.1 brotli==1.2.1
+python scripts/subset-ui-font.py
+npm run build
+```
+
+脚本从锁文件指定的 Fontsource 包提取等宽的简单汉字及标点，保留字重轴与授权信息。四个生成文件一起更新，发布时保留 [OFL 许可证](public/assets/noto-serif-sc.OFL.txt)。[验证冷缓存预算](../../deploy/testing.md#p-09-验收)。

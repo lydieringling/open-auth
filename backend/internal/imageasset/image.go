@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+
+	"golang.org/x/image/draw"
 )
 
 var (
@@ -26,6 +28,7 @@ var (
 type Image struct {
 	MediaType string `bson:"media_type"`
 	Bytes     []byte `bson:"image_bytes"`
+	Thumbnail []byte `bson:"thumbnail_jpeg,omitempty" json:"-"`
 	Width     int    `bson:"width"`
 	Height    int    `bson:"height"`
 }
@@ -63,7 +66,32 @@ func Normalize(data []byte, media string, limits Limits) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	return Image{MediaType: media, Bytes: buf.Bytes(), Width: info.Width, Height: info.Height}, nil
+	out := Image{MediaType: media, Bytes: buf.Bytes(), Width: info.Width, Height: info.Height}
+	if limits == Avatar {
+		out.Thumbnail = thumbnail(img)
+	}
+	return out, nil
+}
+
+const MaxThumbnailBytes = 3 * 1024
+
+// Match the centered object-fit: cover crop of the 28px avatar at up to 2x.
+// Run inside the same decode slot so uploads never decode the source twice.
+func thumbnail(src image.Image) []byte {
+	b := src.Bounds()
+	side := min(b.Dx(), b.Dy())
+	start := b.Min.Add(image.Pt((b.Dx()-side)/2, (b.Dy()-side)/2))
+	size := min(56, side)
+	dst := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.BiLinear.Scale(dst, dst.Bounds(), src, image.Rectangle{Min: start, Max: start.Add(image.Pt(side, side))}, draw.Over, nil)
+	for _, quality := range []int{80, 55, 35} {
+		buf := imageBuffer{limit: MaxThumbnailBytes}
+		if jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}) == nil {
+			return buf.Bytes()
+		}
+	}
+	return nil
 }
 
 type imageBuffer struct {

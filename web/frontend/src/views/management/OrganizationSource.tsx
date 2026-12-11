@@ -101,7 +101,9 @@ export function MemberHistory({ org, member, canBackfill }: { org: string; membe
       <Field name="day" label={t('organizationSource.asOfDate')} type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       <Field name="businessZone" label={t('organizationSource.businessZone')} value={businessZone}
         onChange={(event) => setBusinessZone(event.target.value)} required={Boolean(date)} />
-      <Button type="submit" variant="outlined">{t('organizationSource.query')}</Button>
+      <Button type="submit" variant="outlined" sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+        {t('organizationSource.query')}
+      </Button>
     </Stack>
     {editing === 'backfill' && <HistoryForm org={org} member={member} refresh={query.reload} onSaved={finish} />}
     <Resource query={query} loadingShape="fields">{(relations) => relations.length ? relations.map((relation) => (

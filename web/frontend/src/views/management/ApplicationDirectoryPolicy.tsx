@@ -3,6 +3,7 @@ import Alert from '@mui/material/Alert';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
@@ -64,7 +65,7 @@ function PolicyForm({ path, app, policy, refresh }: { path: string; app: Applica
             setMode(value);
             if (value !== 'partial' && local === 'unmapped') setLocal('maintenance');
           }}>
-          {option('', t('applications.directory.selectMode'))}
+          <MenuItem value="" disabled>{t('applications.directory.selectMode')}</MenuItem>
           {mappingModes.map((value) => option(value, t(`applications.directory.${value}`)))}
         </Field>
         {awaitingReview && <Alert severity="info">{t('applications.directory.reviewRequired')}</Alert>}

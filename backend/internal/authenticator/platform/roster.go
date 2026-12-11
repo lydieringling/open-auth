@@ -10,7 +10,32 @@ import (
 	"open-auth/internal/engine"
 )
 
+// AvatarPreview exposes only the thumbnail. In particular, neither identifier
+// is public in an open roster, duty handover, or approval response.
+type AvatarPreview struct {
+	avatarAccount   uuid.UUID
+	avatarBlob      uuid.UUID
+	AvatarThumbnail []byte `json:"avatar_thumbnail,omitempty"`
+}
+
+// Resolve only the visible rows, after the authorization transaction commits.
+func (p *Service) loadAvatars(ctx context.Context, count int, row func(int) *AvatarPreview) {
+	refs := make(map[uuid.UUID]uuid.UUID)
+	for i := range count {
+		item := row(i)
+		if item.avatarAccount != uuid.Nil && item.avatarBlob != uuid.Nil {
+			refs[item.avatarAccount] = item.avatarBlob
+		}
+	}
+	images := p.Profiles.AvatarThumbnails(ctx, refs)
+	for i := range count {
+		item := row(i)
+		item.AvatarThumbnail = images[item.avatarAccount]
+	}
+}
+
 type RosterMember struct {
+	AvatarPreview
 	ID      uuid.UUID `json:"id"`
 	Display string    `json:"display_name"`
 	Email   string    `json:"email"`
@@ -50,8 +75,9 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	if !allowed {
 		return page, authenticator.ErrForbidden
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.display_name,COALESCE(e.display_email,''),IF(a.frozen,'frozen',a.state)
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.display_name,COALESCE(e.display_email,''),IF(a.frozen,'frozen',a.state),v.blob_id
 		FROM membership m JOIN account a ON a.id=m.account_id LEFT JOIN email_claim e ON e.bound_account_id=a.id
+		LEFT JOIN avatar v ON v.account_id=a.id
 		WHERE m.org_id=? AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6) AND m.account_id>?
 		ORDER BY m.account_id LIMIT ?`, org[:], anchor.After[:], pageSize+1)
 	if err != nil {
@@ -61,9 +87,10 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	page.Data = []RosterMember{}
 	for rows.Next() {
 		var member RosterMember
-		if err := rows.Scan(&member.ID, &member.Display, &member.Email, &member.State); err != nil {
+		if err := rows.Scan(&member.ID, &member.Display, &member.Email, &member.State, &member.avatarBlob); err != nil {
 			return page, err
 		}
+		member.avatarAccount = member.ID
 		page.Data = append(page.Data, member)
 	}
 	if err := rows.Err(); err != nil {
@@ -80,5 +107,9 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	if err := dbx.AuditRead(ctx, tx, a.ID, org, a.ID, uuid.Nil, "roster_query"); err != nil {
 		return page, err
 	}
-	return page, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return page, err
+	}
+	p.loadAvatars(ctx, len(page.Data), func(i int) *AvatarPreview { return &page.Data[i].AvatarPreview })
+	return page, nil
 }

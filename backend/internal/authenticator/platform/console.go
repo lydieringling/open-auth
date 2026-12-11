@@ -78,6 +78,7 @@ func consoleOrganization(ctx context.Context, tx *sql.Tx, a session.Actor, actin
 }
 
 type DutySummary struct {
+	AvatarPreview
 	ID      uuid.UUID `json:"id"`
 	Display string    `json:"display_name"`
 }
@@ -91,7 +92,8 @@ func (p *Service) DutySummary(ctx context.Context, a session.Actor, acting, targ
 	if _, err := consoleOrganization(ctx, tx, a, acting, target); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT d.id,a.display_name FROM admin_duty d JOIN account a ON a.id=d.account_id
+	rows, err := tx.QueryContext(ctx, `SELECT d.id,a.display_name,a.id,v.blob_id FROM admin_duty d JOIN account a ON a.id=d.account_id
+		LEFT JOIN avatar v ON v.account_id=a.id
 		WHERE d.org_id=? AND d.live_slot=1 AND a.id<>? ORDER BY a.display_name,d.id`, target[:], a.ID[:])
 	if err != nil {
 		return nil, err
@@ -100,7 +102,7 @@ func (p *Service) DutySummary(ctx context.Context, a session.Actor, acting, targ
 	out := []DutySummary{}
 	for rows.Next() {
 		var duty DutySummary
-		if err := rows.Scan(&duty.ID, &duty.Display); err != nil {
+		if err := rows.Scan(&duty.ID, &duty.Display, &duty.avatarAccount, &duty.avatarBlob); err != nil {
 			return nil, err
 		}
 		out = append(out, duty)
@@ -109,7 +111,11 @@ func (p *Service) DutySummary(ctx context.Context, a session.Actor, acting, targ
 		return nil, err
 	}
 	rows.Close()
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	p.loadAvatars(ctx, len(out), func(i int) *AvatarPreview { return &out[i].AvatarPreview })
+	return out, nil
 }
 
 type MemberDetail struct {
@@ -162,10 +168,10 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 	return out, tx.Commit()
 }
 
-func requestProgress(ctx context.Context, tx *sql.Tx, id uuid.UUID) ([]RequestStep, error) {
+func requestProgress(ctx context.Context, tx *sql.Tx, id, org uuid.UUID, allSides bool) ([]RequestStep, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.side,COALESCE(o.name,''),COALESCE(s.decision,''),s.decided_at
-		FROM approval_step s LEFT JOIN organization o ON o.id=s.org_id WHERE s.request_id=?
-		ORDER BY s.decided_at IS NULL,s.decided_at,s.side`, id[:])
+		FROM approval_step s LEFT JOIN organization o ON o.id=s.org_id WHERE s.request_id=? AND (? OR (s.org_id=? AND s.side<>'system'))
+		ORDER BY s.decided_at IS NULL,s.decided_at,s.side`, id[:], allSides, org[:])
 	if err != nil {
 		return nil, err
 	}

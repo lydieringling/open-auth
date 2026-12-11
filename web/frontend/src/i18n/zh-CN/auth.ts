@@ -22,6 +22,8 @@ export default {
     noManagementDuty: '当前账号没有管理职责。',
     deployedCredentialsTitle: '凭据由部署配置管理',
     deployedCredentialsHint: '请通过平台部署配置更新系统管理员凭据。',
+    deadline: '会话将在 {{minutes}} 分钟内到期。保存当前工作后可重新登录。',
+    signInAgain: '重新登录',
   },
   registration: {
     backToSignIn: '已有账号，返回登录',
@@ -51,9 +53,13 @@ export default {
     fields: {
       currentPassword: '当前密码',
       newPassword: '新密码',
+      confirmPassword: '确认新密码',
       actionCode: '一次性行动码',
     },
-    passwordLength: '至少 {{min}} 个字符',
+    passwordLength: '使用 {{min}}–{{max}} 个字符。建议使用不易猜到的长口令。',
+    showPassword: '显示密码',
+    hidePassword: '隐藏密码',
+    passwordMismatch: '两次输入的新密码不一致。',
     recovery: {
       title: '找回密码',
       received: '请求已受理。如果邮箱符合条件，请查收邮件。',

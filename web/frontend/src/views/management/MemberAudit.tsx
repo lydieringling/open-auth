@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
@@ -9,6 +10,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { ApiError } from '../../api/client';
 import { memberAuditPath, type MemberAuditEntry, type MemberChange } from '../../api/messages';
 import CursorControls from '../../components/common/CursorControls';
 import { Resource } from '../../components/common/Feedback';
@@ -36,6 +38,7 @@ export default function MemberAudit({ id, listPath }: { id?: string; listPath: s
 function AuditList({ listPath }: { listPath: string }) {
   const { t } = useTranslation('management');
   const actionLabel = useActivityActionLabel();
+  const resultLabel = useMemberResultLabel();
   const { zone, format } = useAccountTime();
   const [category, setCategory] = useState('');
   const [fromInput, setFrom] = useState<LocalTime>({ value: '' });
@@ -46,6 +49,7 @@ function AuditList({ listPath }: { listPath: string }) {
   const invalid = reversed || Boolean((fromInput.value && !from) || (toInput.value && !to));
   const params = new URLSearchParams({ ...(category && { category }), ...(from && { from }), ...(to && { to }) });
   const page = useCursorPage<MemberAuditEntry>(invalid ? null : endpoint + (params.size ? '?' + params : ''));
+  const cursorExpired = page.error instanceof ApiError && page.error.status === 400 && page.first;
   return <Section title={t('personalAudit.title')}>
     <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))' }}>
       <Field name="category" label={t('personalAudit.category')} select value={category} helperText=" "
@@ -56,15 +60,27 @@ function AuditList({ listPath }: { listPath: string }) {
       <DateTimeField label={t('audit.to')} name="to" input={toInput} onChange={setTo} />
     </Box>
     {reversed && <Typography color="error">{t('personalAudit.rangeError')}</Typography>}
-    {!invalid && <Resource query={page}>{({ data }) => data.length ? <List disablePadding>
-      {data.map((entry) => <ListItem key={entry.id} disablePadding divider>
-        <ListItemButton component={Link} to={memberAuditPath(entry.id, listPath)}>
-          <ListItemText primary={entry.changes.map((change) => actionLabel(change.action)).join(' · ')}
-            secondary={format(entry.occurred_at)} slotProps={{ primary: { sx: { overflowWrap: 'anywhere' } } }} />
-        </ListItemButton>
-      </ListItem>)}
-    </List> : <Typography color="text.secondary">{t('personalAudit.empty')}</Typography>}</Resource>}
-    <CursorControls {...page} />
+    {cursorExpired ? <Alert severity="warning" action={<Button color="inherit" onClick={page.first}>{t('organizationSource.rosterFirstPage')}</Button>}>
+      {t('workspace.cursorExpired')}
+    </Alert> : !invalid && <Resource query={page}>{({ data }) => data.length ? <List disablePadding>
+      {data.map((entry) => {
+        const actor = entry.actor_name || entry.actor_id || t('personalAudit.platformActor');
+        const organization = entry.acting_org_name || entry.acting_org_id;
+        const time = format(entry.occurred_at);
+        return <ListItem key={entry.id} disablePadding divider>
+          <ListItemButton component={Link} to={memberAuditPath(entry.id, listPath)}>
+            <ListItemText primary={entry.changes.map((change) => actionLabel(change.action)).join(' · ')} secondary={<>
+              <Box component="span" sx={{ display: 'block' }}>{organization ? t('personalAudit.summaryScope', { time, actor, organization })
+                : t('personalAudit.summary', { time, actor })}</Box>
+              <Box component="span" sx={{ display: 'block' }}>{t('personalAudit.summaryResult', {
+                result: [...new Set(entry.changes.map((change) => resultLabel(change.result)))].join(' · '),
+              })}</Box>
+            </>} sx={{ overflowWrap: 'anywhere' }} />
+          </ListItemButton>
+        </ListItem>;
+      })}
+    </List> : <Alert severity="info">{t('personalAudit.empty')}</Alert>}</Resource>}
+    {!cursorExpired && <CursorControls {...page} />}
   </Section>;
 }
 
@@ -77,7 +93,7 @@ function Detail({ id, listPath }: { id: string; listPath: string }) {
     <Resource query={query} loadingShape="fields">{(entry) => <>
       <RecordFields fields={[
         { label: t('audit.time'), value: format(entry.occurred_at) },
-        { label: t('audit.actor'), value: entry.actor_name ?? entry.actor_id ?? t('personalAudit.platformActor') },
+        { label: t('personalAudit.actor'), value: entry.actor_name ?? entry.actor_id ?? t('personalAudit.platformActor') },
         { label: t('personalAudit.actingOrganization'), value: entry.acting_org_name ?? entry.acting_org_id },
       ]} />
       <MemberChanges changes={entry.changes} />
@@ -91,6 +107,7 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
   const actionLabel = useActivityActionLabel();
+  const resultLabel = useMemberResultLabel();
   return <Stack spacing={2}>
     {changes.map((change, index) => <Box key={index}>
       <Typography variant="subtitle2" sx={{ overflowWrap: 'anywhere' }}>
@@ -99,8 +116,7 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
       </Typography>
       <RecordFields fields={[
         ...(change.registration_id ? [{ label: t('personalAudit.registration'), value: change.registration_id }] : []),
-        { label: t('fields.state'), value: Object.hasOwn(management.personalAudit.results, change.result)
-          ? t(`personalAudit.results.${change.result as keyof typeof management.personalAudit.results}`) : label(change.result) },
+        { label: t('fields.state'), value: resultLabel(change.result) },
         ...(change.decision ? [{ label: t('approvals.columns.outcome'), value: [change.side ?? '', change.decision].filter(Boolean).map(label).join(' · ') }] : []),
         ...(change.before !== undefined || change.after !== undefined ? [
           { label: t('personalAudit.before'), value: activityValue(change, change.before) },
@@ -116,4 +132,11 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
     return Object.hasOwn(management.personalAudit.values, value)
       ? t(`personalAudit.values.${value as keyof typeof management.personalAudit.values}`) : label(value);
   }
+}
+
+function useMemberResultLabel() {
+  const { t } = useTranslation('management');
+  const label = useDomainLabel();
+  return (value: string) => Object.hasOwn(management.personalAudit.results, value)
+    ? t(`personalAudit.results.${value as keyof typeof management.personalAudit.results}`) : label(value);
 }

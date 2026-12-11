@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Message } from '../api/messages';
 import { useDomainLabel } from './useDomainLabel';
@@ -5,9 +6,9 @@ import management from './zh-CN/management';
 
 export function useActivityActionLabel() {
   const { t } = useTranslation('management');
-  return (action: string, fallback = action) => Object.hasOwn(management.personalAudit.actions, action)
+  return useCallback((action: string, fallback = action) => Object.hasOwn(management.personalAudit.actions, action)
     ? t(`personalAudit.actions.${action as keyof typeof management.personalAudit.actions}`)
-    : fallback;
+    : fallback, [t]);
 }
 
 export function useMessageLabel() {

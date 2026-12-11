@@ -1,4 +1,5 @@
 import '@fontsource-variable/noto-serif-sc';
+import './theme/fonts/ui.css';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import App from './App';

@@ -28,11 +28,16 @@ import (
 const requestBudget = 3 * time.Second
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "check-application-cutover" && os.Args[1] != "serve" && os.Args[1] != "initialize") {
-		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|check-application-cutover|serve|initialize} [-config <path>]")
+	var command string
+	if len(os.Args) >= 2 {
+		command = os.Args[1]
+	}
+	switch command {
+	case "check-config", "check-application-cutover", "serve", "initialize", "backfill-avatar-thumbnails":
+	default:
+		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|check-application-cutover|serve|initialize|backfill-avatar-thumbnails} [-config <path>]")
 		os.Exit(2)
 	}
-	command := os.Args[1]
 	flags := flag.NewFlagSet(command, flag.ExitOnError)
 	path := flags.String("config", "config.toml", "path to the TOML configuration")
 	var frontendDir string
@@ -80,6 +85,13 @@ func run(settings config.Settings, command, frontendDir string) error {
 	defer deps.close()
 
 	if err := checkSchema(ctx, deps.db); err != nil {
+		return err
+	}
+	if command == "backfill-avatar-thumbnails" {
+		job, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		updated, err := profile.NewAvatars(deps.avatarDB).BackfillThumbnails(job, deps.db)
+		fmt.Printf("Avatar thumbnails added: %d\n", updated)
 		return err
 	}
 	if command == "serve" {

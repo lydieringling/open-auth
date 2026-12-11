@@ -7,7 +7,7 @@ import Typography from '@mui/material/Typography';
 import { SimpleTreeView } from '@mui/x-tree-view/SimpleTreeView';
 import { TreeItem, treeItemClasses } from '@mui/x-tree-view/TreeItem';
 import { useTranslation } from 'react-i18next';
-import { get } from '../../api/client';
+import { ApiError, get } from '../../api/client';
 import { EMPTY_ID, type DirectoryNode, type DirectoryPage } from '../../api/management';
 import { Failure } from './Feedback';
 
@@ -26,7 +26,7 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
   paths?: DirectoryNode[][];
   selected?: string;
   onSelect: (id: string, name: string, hasChildren: boolean) => void;
-  describe?: (node: DirectoryNode) => ReactNode;
+  describe?: (node: DirectoryNode, path: DirectoryNode[], duplicateName: boolean) => ReactNode;
   system?: boolean;
   includeArchived?: boolean;
 }) {
@@ -64,7 +64,13 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        setBranches((current) => ({ ...current, [id]: { ...current[id], loading: false, error, retry: cursor } }));
+        const status = error instanceof ApiError ? error.status : undefined;
+        const lostAccess = status === 401 || status === 403 || status === 404;
+        setBranches((current) => ({
+          ...current,
+          [id]: { ...current[id], ...(lostAccess && { nodes: [], next: undefined }), loading: false, error,
+            retry: status === 400 ? '' : cursor },
+        }));
       },
     ).finally(() => { if (active.current.get(id) === controller) active.current.delete(id); });
   }, [includeArchived, system]);
@@ -76,30 +82,36 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
     }
   }, [openBranches, branches, load]);
 
-  function renderBranch(parent: string) {
+  function renderBranch(parent: string, ancestorPath: DirectoryNode[] = []) {
     const branch = branches[parent];
     const nodes = new Map(paths.flat().filter((node) => node.parent_id === parent).map((node) => [node.id, node]));
     branch?.nodes.forEach((node) => nodes.set(node.id, node));
     const sorted = [...nodes.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
     return (
       <>
-        {sorted.map((node) => (
-          <TreeItem key={node.id} itemId={node.id} label={
-            <Stack direction="row" spacing={0.75} sx={{ minWidth: 0, alignItems: 'flex-start' }}>
-              {node.kind === 'base' ? <BusinessOutlined fontSize="small" color="action" />
-                : node.kind === 'group' ? <GroupsOutlined fontSize="small" color="action" />
-                  : <AccountTreeOutlined fontSize="small" color="action" />}
-              <Stack spacing={0.25} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                <Typography variant="body2">{node.name}</Typography>
-                {describe?.(node)}
+        {sorted.map((node) => {
+          const path = [...ancestorPath, node];
+          const duplicateName = Boolean(describe && sorted.some((other) => other.id !== node.id && other.name === node.name));
+          return (
+            <TreeItem key={node.id} itemId={node.id} label={
+              <Stack direction="row" spacing={0.75} sx={{ minWidth: 0, alignItems: 'flex-start' }}>
+                {node.kind === 'base' ? <BusinessOutlined fontSize="small" color="action" />
+                  : node.kind === 'group' ? <GroupsOutlined fontSize="small" color="action" />
+                    : <AccountTreeOutlined fontSize="small" color="action" />}
+                <Stack spacing={0.25} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <Typography variant="body2">{node.name}</Typography>
+                  {describe?.(node, path, duplicateName)}
+                </Stack>
               </Stack>
-            </Stack>
-          }>
-            {node.has_children && renderBranch(node.id)}
-          </TreeItem>
-        ))}
+            }>
+              {node.has_children && renderBranch(node.id, path)}
+            </TreeItem>
+          );
+        })}
         {(!branch || branch.loading) && <TreeItem itemId={'loading:' + parent} label={t('common:feedback.loading')} disabled />}
-        {branch?.error !== undefined && parent !== root && <TreeItem itemId={'retry:' + parent} label={t('common:actions.retry')} />}
+        {branch?.error !== undefined && parent !== root && <TreeItem itemId={'retry:' + parent}
+          label={branch.error instanceof ApiError && branch.error.status === 400
+            ? t('organizationSource.rosterFirstPage') : t('common:actions.retry')} />}
         {branch?.next && !branch.error && !branch.loading && <TreeItem itemId={'more:' + parent} label={t('workspace.loadMore')} />}
       </>
     );

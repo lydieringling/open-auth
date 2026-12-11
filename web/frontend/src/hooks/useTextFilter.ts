@@ -16,6 +16,7 @@ export function useTextFilter(maxLength?: number) {
   return {
     value,
     pending: composing || next !== value,
+    reset: () => { setText(''); setValue(''); setComposing(false); },
     field: {
       value: text,
       onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value),

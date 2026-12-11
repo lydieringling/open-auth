@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { styled, useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';
 import MuiAppBar from '@mui/material/AppBar';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import IconButton from '@mui/material/IconButton';
 import Toolbar from '@mui/material/Toolbar';
 import Tooltip from '@mui/material/Tooltip';
@@ -14,6 +15,9 @@ import { Link, useInRouterContext } from 'react-router';
 import LanguageMenu from '../components/common/LanguageMenu';
 import { BRAND_ICON, BRAND_NAME } from '../config/brand';
 import ColorModeIconDropdown from '../theme/ColorModeIconDropdown';
+import HeaderOptions from './HeaderOptions';
+import DutyMenu from './DutyMenu';
+import { useSessionState } from '../router/session';
 
 const AppBar = styled(MuiAppBar)(({ theme }) => ({
   borderWidth: 0,
@@ -27,18 +31,22 @@ const AppBar = styled(MuiAppBar)(({ theme }) => ({
 interface AppHeaderProps {
   menu?: { expanded: boolean; onToggle: (expanded: boolean) => void };
   actions?: ReactNode;
+  duties?: boolean;
 }
 
-export default function AppHeader({ menu, actions }: AppHeaderProps) {
+export default function AppHeader({ menu, actions, duties }: AppHeaderProps) {
   const theme = useTheme();
   const { t } = useTranslation('navigation');
   const inRouter = useInRouterContext();
+  const session = useSessionState();
+  const compact = useMediaQuery(theme.breakpoints.down('sm'));
 
   const menuLabel = t(menu?.expanded ? 'collapse' : 'expand');
   const brand = (
     <Stack direction="row" sx={{ alignItems: 'center' }}>
       <Box component="img" src={BRAND_ICON} alt="" width={32} height={32} sx={{ display: 'block' }} />
       <Typography
+        component="span"
         variant="h6"
         sx={{
           color: (theme.vars ?? theme).palette.primary.main,
@@ -48,7 +56,7 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
           lineHeight: 1,
           ...(menu && {
             '@media (max-width: 399px)': { fontSize: '1rem', ml: 0.75 },
-            '@media (max-width: 374px)': { display: 'none' },
+            display: { xs: 'none', sm: 'block' },
           }),
         }}
       >
@@ -87,10 +95,14 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
           <Stack
             direction="row"
             spacing={{ xs: menu ? 0.25 : 0.5, sm: 1 }}
+            inert={session.status === 'checking' && Boolean(session.previous)}
             sx={{ alignItems: 'center', marginLeft: 'auto' }}
           >
-            <LanguageMenu />
-            <ColorModeIconDropdown />
+            {menu && compact ? <HeaderOptions duties={duties} /> : <>
+              <LanguageMenu />
+              <ColorModeIconDropdown />
+              {duties && <DutyMenu />}
+            </>}
             {actions}
           </Stack>
         </Stack>

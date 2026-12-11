@@ -34,9 +34,7 @@ export const dataDisplayCustomizations: Components<Theme> = {
           gap: 8,
           padding: '2px 8px',
           borderRadius: (theme.vars || theme).shape.borderRadius,
-          opacity: 0.7,
           '&.Mui-selected': {
-            opacity: 1,
             backgroundColor: alpha(theme.palette.action.selected, 0.3),
             [`& .${svgIconClasses.root}`]: {
               color: (theme.vars || theme).palette.text.primary,

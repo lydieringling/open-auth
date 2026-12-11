@@ -27,11 +27,17 @@ func Open(dir string) (*Pages, error) {
 }
 
 func (f *Pages) Register(mux *http.ServeMux) {
-	mux.Handle("GET /assets/", http.FileServerFS(f.dir))
+	assets := http.FileServerFS(f.dir)
+	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
+		// Vite fingerprints font URLs. Reuse them across login and dashboard loads.
+		if strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		assets.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{
-		"/{$}", "/manual", "/manual/identity", "/manual/organization", "/manual/applications",
-		"/manual/integration", "/manual/integration/guide", "/manual/integration/protocol",
+		"/{$}", "/manual",
 		"/register",
 		"/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm",
 	} {
@@ -40,12 +46,35 @@ func (f *Pages) Register(mux *http.ServeMux) {
 	for _, route := range consolePages {
 		mux.HandleFunc("GET "+route.pattern, func(w http.ResponseWriter, r *http.Request) {
 			if !matchPage(route.pattern, strings.Split(r.URL.Path, "/")) {
-				http.NotFound(w, r)
+				f.notFound(w)
 				return
 			}
 			f.render(w, nil, http.StatusOK)
 		})
 	}
+}
+
+// WithNotFoundPage handles unregistered browser page entries after the mux checks its routes.
+func (f *Pages) WithNotFoundPage(mux *http.ServeMux, servicePrefixes ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			for _, prefix := range servicePrefixes {
+				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+					mux.ServeHTTP(w, r)
+					return
+				}
+			}
+			if _, pattern := mux.Handler(r); pattern == "" {
+				f.notFound(w)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (f *Pages) notFound(w http.ResponseWriter) {
+	f.render(w, map[string]string{"page-status": "404"}, http.StatusNotFound)
 }
 
 func (f *Pages) Login(w http.ResponseWriter, action, interaction, logo string, failed bool, status int) {

@@ -11,6 +11,7 @@ require (
 	github.com/ory/fosite v0.49.0
 	go.mongodb.org/mongo-driver/v2 v2.5.0
 	golang.org/x/crypto v0.33.0
+	golang.org/x/image v0.24.0
 	golang.org/x/oauth2 v0.28.0
 )
 

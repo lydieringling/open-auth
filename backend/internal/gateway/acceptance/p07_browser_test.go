@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,8 @@ func TestP07Browser(t *testing.T) {
 	app := f.register(t, "p07-browser-app")
 	other.register(t, "p07-browser-peer")
 	sqlExec(t, s.db, "UPDATE app_registration SET credential_expires_at='2037-01-01 00:00:00' WHERE id=?", app.ID[:])
+	assertStatus(t, resourceRequest(t, http.DefaultClient, s.origin, "PUT", "/v2/application/branding/logo",
+		app.AppCredential, `"0"`, uuid.NewString(), "image/png", samplePNG(t, 24)), 200)
 	var cross operation.Result
 	requestJSON(t, f.admin, s.origin, "POST", "/v1/management/accounts", "", map[string]string{
 		"kind": "cross_base", "display_name": "P07 browser cross", "reason": "Generated cross-base account",

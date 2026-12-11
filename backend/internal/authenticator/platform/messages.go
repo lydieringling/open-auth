@@ -12,6 +12,7 @@ import (
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
+	"open-auth/internal/engine"
 )
 
 type Message struct {
@@ -59,8 +60,11 @@ func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 	return m, operation.DomainError(err)
 }
 
-func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, unread bool) (Page[Message], error) {
+func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, unread bool, kind string) (Page[Message], error) {
 	var page Page[Message]
+	if !enumFilter(kind, "approval", "invitation", "result", "member_change") {
+		return page, engine.ErrInput
+	}
 	tx, err := dbx.Begin(ctx, p.db)
 	if err != nil {
 		return page, err
@@ -70,13 +74,18 @@ func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, 
 		return page, err
 	}
 	scope := "message-page/" + a.ID.String() + "/" + strconv.FormatBool(unread)
+	if kind != "" {
+		scope += "/" + kind
+	}
 	anchor, err := p.parsePageCursor(scope, cursor)
 	if err != nil {
 		return page, err
 	}
 	rows, err := tx.QueryContext(ctx, messageFields+messageScope+` AND (NOT ? OR m.read_at IS NULL)
+		AND (?='' OR COALESCE(e.kind,'member_change')=?)
 		AND (? OR m.created_at<? OR (m.created_at=? AND m.id>?))
-		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], a.CrossBase, a.System, unread, cursor == "", anchor.At, anchor.At, anchor.After[:], pageSize+1)
+		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], a.CrossBase, a.System, unread, kind, kind,
+		cursor == "", anchor.At, anchor.At, anchor.After[:], pageSize+1)
 	if err != nil {
 		return page, err
 	}

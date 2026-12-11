@@ -141,14 +141,14 @@ type ReconcileRequest struct {
 }
 
 type Snapshot struct {
-	Ref       string         `json:"snapshot_ref"`
-	Epoch     uuid.UUID      `json:"stream_epoch"`
-	Watermark uint64         `json:"watermark,string"`
-	Cutoff    uint64         `json:"instant_cutoff,string"`
-	State     string         `json:"registration_state"`
-	ExpiresAt time.Time      `json:"expires_at"`
-	Items     []KnownSubject `json:"items"`
-	Next      *int           `json:"next_offset,omitempty"`
+	Ref       string              `json:"snapshot_ref"`
+	Epoch     uuid.UUID           `json:"stream_epoch"`
+	Watermark uint64              `json:"watermark,string"`
+	Cutoff    uint64              `json:"instant_cutoff,string"`
+	State     string              `json:"registration_state"`
+	ExpiresAt time.Time           `json:"expires_at"`
+	Items     []ReconciledSubject `json:"items"`
+	Next      *int                `json:"next_offset,omitempty"`
 }
 
 type batch struct {
@@ -219,10 +219,10 @@ func (p *Service) snapshot(ctx context.Context, tx *sql.Tx, r registration) (bat
 	if err != nil {
 		return b, err
 	}
-	b.Items = []KnownSubject{}
+	b.Items = []ReconciledSubject{}
 	defer rows.Close()
 	for rows.Next() {
-		var item KnownSubject
+		var item ReconciledSubject
 		if err := rows.Scan(&item.Subject, &item.Cutoff, &item.DisplayName, &item.Eligible); err != nil {
 			return b, err
 		}

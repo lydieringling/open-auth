@@ -32,19 +32,22 @@ type Relation struct {
 	Org  uuid.UUID `json:"organization_id"`
 	Name string    `json:"name"`
 	Path string    `json:"ancestor_path"`
+	Kind string    `json:"kind,omitempty"`
 }
 type Me struct {
 	Person
-	NavigationScope string     `json:"navigation_scope"`
-	Email           string     `json:"email"`
-	Phone           string     `json:"phone"`
-	Alias           string     `json:"login_alias"`
-	TimeZone        string     `json:"time_zone"`
-	Kind            string     `json:"kind"`
-	System          bool       `json:"system_admin"`
-	Base            uuid.UUID  `json:"base_id"`
-	Duties          []Relation `json:"duties"`
-	Memberships     []Relation `json:"memberships"`
+	NavigationScope  string     `json:"navigation_scope"`
+	Email            string     `json:"email"`
+	Phone            string     `json:"phone"`
+	Alias            string     `json:"login_alias"`
+	TimeZone         string     `json:"time_zone"`
+	Kind             string     `json:"kind"`
+	System           bool       `json:"system_admin"`
+	Base             uuid.UUID  `json:"base_id"`
+	Duties           []Relation `json:"duties"`
+	Memberships      []Relation `json:"memberships"`
+	SessionExpiresAt time.Time  `json:"session_expires_at"`
+	AuthenticatedAt  time.Time  `json:"session_authenticated_at"`
 }
 
 func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
@@ -59,9 +62,12 @@ func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
 		return m, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.home_base_id,
-		COALESCE(a.phone,''),COALESCE(e.display_email,''),COALESCE(i.name,''),a.kind,a.time_zone FROM account a
-		LEFT JOIN email_claim e ON e.bound_account_id=a.id LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2 WHERE a.id=?`, a.ID[:]).
-		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email, &m.Alias, &m.Kind, &m.TimeZone)
+		COALESCE(a.phone,''),COALESCE(e.display_email,''),COALESCE(i.name,''),a.kind,a.time_zone,
+		LEAST(ms.expires_at,s.expires_at),ms.authenticated_at FROM account a
+		JOIN management_session ms ON ms.id=? AND ms.account_id=a.id JOIN sso_session s ON s.sid=ms.sid
+		LEFT JOIN email_claim e ON e.bound_account_id=a.id LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2 WHERE a.id=?`, a.Session[:], a.ID[:]).
+		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email, &m.Alias, &m.Kind, &m.TimeZone,
+			&m.SessionExpiresAt, &m.AuthenticatedAt)
 	if err != nil {
 		return m, operation.DomainError(err)
 	}
@@ -81,7 +87,7 @@ func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
 }
 
 func relations(ctx context.Context, tx *sql.Tx, table string, id uuid.UUID) ([]Relation, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.org_id,o.name,`+ancestorNames+` FROM `+table+` r JOIN organization o ON o.id=r.org_id `+
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.org_id,o.name,`+ancestorNames+`,o.kind FROM `+table+` r JOIN organization o ON o.id=r.org_id `+
 		ancestorJoins+` WHERE r.account_id=? AND r.live_slot=1 AND o.state='active' ORDER BY o.name,r.id`, id[:])
 	if err != nil {
 		return nil, err
@@ -90,7 +96,7 @@ func relations(ctx context.Context, tx *sql.Tx, table string, id uuid.UUID) ([]R
 	out := []Relation{}
 	for rows.Next() {
 		var r Relation
-		if err := rows.Scan(&r.ID, &r.Org, &r.Name, &r.Path); err != nil {
+		if err := rows.Scan(&r.ID, &r.Org, &r.Name, &r.Path, &r.Kind); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -133,6 +139,7 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 
 type Member struct {
 	Person
+	AvatarPreview
 	HireDate       *string   `json:"hire_date"`
 	HireDateExempt bool      `json:"hire_date_exempt"`
 	Membership     uuid.UUID `json:"membership_id"`
@@ -145,22 +152,32 @@ type Member struct {
 }
 
 type RequestView struct {
-	ID          uuid.UUID     `json:"id"`
-	Target      uuid.UUID     `json:"target_org_id"`
-	Kind        string        `json:"kind"`
-	State       string        `json:"state"`
-	TargetName  string        `json:"organization"`
-	Applicant   string        `json:"applicant"`
-	Reason      string        `json:"reason"`
-	Version     uint64        `json:"version,string"`
-	Side        string        `json:"side"`
-	StepOrg     uuid.UUID     `json:"step_org_id"`
-	CanWithdraw bool          `json:"can_withdraw"`
-	CanAccept   bool          `json:"can_accept"`
-	CanDecide   bool          `json:"can_decide"`
-	AcceptedAt  *time.Time    `json:"candidate_accepted_at,omitempty"`
-	Decision    string        `json:"decision,omitempty"`
-	Steps       []RequestStep `json:"steps,omitempty"`
+	AvatarPreview
+	ID           uuid.UUID      `json:"id"`
+	Target       uuid.UUID      `json:"target_org_id"`
+	Kind         string         `json:"kind"`
+	State        string         `json:"state"`
+	TargetName   string         `json:"organization"`
+	Applicant    string         `json:"applicant"`
+	Reason       string         `json:"reason"`
+	Version      uint64         `json:"version,string"`
+	Side         string         `json:"side"`
+	StepOrg      uuid.UUID      `json:"step_org_id"`
+	CanWithdraw  bool           `json:"can_withdraw"`
+	CanAccept    bool           `json:"can_accept"`
+	CanDecide    bool           `json:"can_decide"`
+	AcceptedAt   *time.Time     `json:"candidate_accepted_at,omitempty"`
+	Decision     string         `json:"decision,omitempty"`
+	Steps        []RequestStep  `json:"steps,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
+	ExpiresAt    time.Time      `json:"expires_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+	DecidedAt    *time.Time     `json:"decided_at,omitempty"`
+	IsApplicant  bool           `json:"is_applicant"`
+	Login        string         `json:"applicant_login_name,omitempty"`
+	StepsScope   string         `json:"steps_scope,omitempty"`
+	PendingSides []string       `json:"pending_sides,omitempty"`
+	Impact       *RequestImpact `json:"impact,omitempty"`
 }
 
 type RequestStep struct {
@@ -188,18 +205,25 @@ func (p *Service) Requests(ctx context.Context, a session.Actor, org uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	if view == "personal" && request != uuid.Nil && len(out) == 1 {
-		out[0].Steps, err = requestProgress(ctx, tx, request)
-		if err != nil {
+	if request != uuid.Nil && len(out) > 0 && (view == "personal" || view == "work") {
+		if err := requestDetails(ctx, tx, a, org, view, out); err != nil {
 			return nil, err
 		}
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if view != "personal" || request != uuid.Nil {
+		p.loadAvatars(ctx, len(out), func(i int) *AvatarPreview { return &out[i].AvatarPreview })
+	}
+	return out, nil
 }
 
 type RequestFilter struct {
+	Personal                  bool
 	Kind, State, Search, Side string
 	Actionable                bool
+	From, To                  time.Time
 }
 
 func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUID, cursor string, filter RequestFilter) (Page[RequestView], error) {
@@ -207,7 +231,8 @@ func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUI
 	filter.Search = strings.TrimSpace(filter.Search)
 	if !enumFilter(filter.Kind, "register", "join", "transfer", "assign_child", "leave", "resign", "bootstrap") ||
 		!enumFilter(filter.State, "pending", "approved", "rejected", "withdrawn", "expired", "invalid") ||
-		!enumFilter(filter.Side, "source", "target", "superior", "system") || len([]rune(filter.Search)) > 160 {
+		!enumFilter(filter.Side, "source", "target", "superior", "system") || len([]rune(filter.Search)) > 160 ||
+		(!filter.From.IsZero() && !filter.To.IsZero() && filter.From.After(filter.To)) {
 		return page, engine.ErrInput
 	}
 	tx, err := dbx.Begin(ctx, p.db)
@@ -215,17 +240,32 @@ func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUI
 		return page, err
 	}
 	defer tx.Rollback()
-	if err := checkAuditScope(ctx, tx, a, org); err != nil {
+	view := "work"
+	if filter.Personal {
+		if org != uuid.Nil || filter != (RequestFilter{Personal: true, State: filter.State}) {
+			return page, engine.ErrInput
+		}
+		if err := session.LockActor(ctx, tx, a); err != nil {
+			return page, err
+		}
+		view = "personal"
+	} else if err := checkAuditScope(ctx, tx, a, org); err != nil {
 		return page, err
 	}
-	params := url.Values{"kind": {filter.Kind}, "state": {filter.State}, "actionable": {strconv.FormatBool(filter.Actionable)},
+	params := url.Values{"view": {view}, "kind": {filter.Kind}, "state": {filter.State}, "actionable": {strconv.FormatBool(filter.Actionable)},
 		"q": {filter.Search}, "side": {filter.Side}}
+	if !filter.From.IsZero() {
+		params.Set("from", filter.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !filter.To.IsZero() {
+		params.Set("to", filter.To.UTC().Format(time.RFC3339Nano))
+	}
 	scope := "request-page/" + a.ID.String() + "/" + org.String() + "?" + params.Encode()
 	anchor, err := p.parsePageCursor(scope, cursor)
 	if err != nil {
 		return page, err
 	}
-	page.Data, err = requestRows(ctx, tx, a, org, "work", uuid.Nil, &filter, anchor)
+	page.Data, err = requestRows(ctx, tx, a, org, view, uuid.Nil, &filter, anchor)
 	if err != nil {
 		return page, err
 	}
@@ -233,47 +273,69 @@ func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUI
 		page.Data = page.Data[:pageSize]
 		last := page.Data[pageSize-1]
 		anchor.After, anchor.Side = last.ID, last.Side
+		if filter.Personal {
+			anchor.At = last.CreatedAt
+		}
 		page.Next, err = p.sealPageCursor(scope, anchor)
 		if err != nil {
 			return page, err
 		}
 	}
-	return page, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return page, err
+	}
+	if !filter.Personal {
+		p.loadAvatars(ctx, len(page.Data), func(i int) *AvatarPreview { return &page.Data[i].AvatarPreview })
+	}
+	return page, nil
 }
 
 const requestState = `IF(r.state='pending' AND r.expires_at<=UTC_TIMESTAMP(6),'expired',r.state)`
 const actionableStep = `r.state='pending' AND r.expires_at>UTC_TIMESTAMP(6) AND s.decision IS NULL
 	AND (r.kind<>'bootstrap' OR r.candidate_accepted_at IS NOT NULL)`
+const personalRequestScope = `(r.initiator_id=? OR r.subject_id=?)`
+const requestStepScope = `(r.kind IN ('bootstrap','assign_child') OR r.initiator_id IS NULL OR r.initiator_id<>?) AND (r.subject_id IS NULL OR r.subject_id<>?)
+	AND (? OR (s.side<>'system' AND s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))`
+const workRequestScope = `s.request_id IS NOT NULL AND (? OR s.org_id=?)`
+
+func workRequestArgs(a session.Actor, org uuid.UUID) []any {
+	return []any{a.ID[:], a.ID[:], a.System, org[:], a.ID[:], !a.System || org == uuid.Nil, org[:]}
+}
 
 func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID, view string, request uuid.UUID, filter *RequestFilter, anchor pageCursor) ([]RequestView, error) {
-	stepScope := `AND (r.kind IN ('bootstrap','assign_child') OR r.initiator_id IS NULL OR r.initiator_id<>?) AND (r.subject_id IS NULL OR r.subject_id<>?)
-		AND (? OR (s.side<>'system' AND s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))`
-	join := "ON s.request_id=r.id " + stepScope
+	join := "ON s.request_id=r.id AND " + requestStepScope
 	where := "(? OR r.initiator_id=? OR r.subject_id=? OR s.request_id IS NOT NULL)"
 	order := "r.created_at DESC,r.id,s.side"
-	args := []any{a.ID[:], a.ID[:], a.ID[:], a.ID[:], a.System, org[:], a.ID[:]}
+	args := []any{a.ID[:], a.ID[:], view == "personal", a.ID[:], a.ID[:], a.System, a.ID[:], view == "personal"}
 	switch view {
 	case "personal":
 		join = "ON FALSE"
-		where = "(r.initiator_id=? OR r.subject_id=?)"
-		args = append(args[:2], a.ID[:], a.ID[:])
+		where = personalRequestScope
+		args = append(args, a.ID[:], a.ID[:])
 	case "work":
-		where = "s.request_id IS NOT NULL"
+		where = workRequestScope
+		args = append(args, workRequestArgs(a, org)...)
 		order = "(r.state='pending' AND r.expires_at>UTC_TIMESTAMP(6) AND s.decision IS NULL) DESC," + order
 	default:
 		join += " AND s.decision IS NULL AND (r.kind<>'bootstrap' OR r.candidate_accepted_at IS NOT NULL)"
-		args = append(args, a.System, a.ID[:], a.ID[:])
+		args = append(args, a.ID[:], a.ID[:], a.System, org[:], a.ID[:], a.System, a.ID[:], a.ID[:])
 	}
 	if request != uuid.Nil {
 		where += " AND r.id=?"
 		args = append(args, request[:])
 	}
 	limit := 150
-	if filter != nil {
-		if a.System && org != uuid.Nil {
-			where += " AND s.org_id=?"
-			args = append(args, org[:])
+	if filter != nil && view == "personal" {
+		limit = pageSize + 1
+		if filter.State != "" {
+			where += " AND " + requestState + "=?"
+			args = append(args, filter.State)
 		}
+		if !anchor.At.IsZero() {
+			where += " AND (r.created_at<? OR (r.created_at=? AND r.id>?))"
+			args = append(args, anchor.At, anchor.At, anchor.After[:])
+		}
+	} else if filter != nil {
 		where += ` AND (?='' OR r.kind=?) AND (?='' OR ` + requestState + `=?)
 			AND (NOT ? OR (` + actionableStep + `)) AND (r.id>? OR (r.id=? AND CAST(s.side AS CHAR)>?))`
 		args = append(args, filter.Kind, filter.Kind, filter.State, filter.State, filter.Actionable, anchor.After[:], anchor.After[:], anchor.Side)
@@ -287,14 +349,30 @@ func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID
 			where += ` AND s.side=?`
 			args = append(args, filter.Side)
 		}
+		if !filter.From.IsZero() {
+			where += ` AND r.created_at>=?`
+			args = append(args, filter.From.UTC())
+		}
+		if !filter.To.IsZero() {
+			where += ` AND r.created_at<=?`
+			args = append(args, filter.To.UTC())
+		}
 		order, limit = "r.id,CAST(s.side AS CHAR)", pageSize+1
 	}
 	args = append(args, limit)
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.target_org_id,r.kind,`+requestState+`,
 		COALESCE(o.name,''),COALESCE(ac.display_name,r.requested_display_name,''),COALESCE(r.resolution_code,''),r.version,COALESCE(s.side,''),s.org_id,
 		COALESCE(r.initiator_id=?,0),r.kind='bootstrap' AND COALESCE(r.subject_id=?,0) AND r.candidate_accepted_at IS NULL,
-		r.candidate_accepted_at,COALESCE(s.decision,'')
+		r.candidate_accepted_at,COALESCE(s.decision,''),r.created_at,r.expires_at,
+		CAST(GREATEST(IF(r.state='pending' AND r.expires_at<=UTC_TIMESTAMP(6),r.expires_at,r.created_at),
+			COALESCE(r.resolved_at,r.created_at),COALESCE(r.candidate_accepted_at,r.created_at),
+			COALESCE(s.decided_at,r.created_at),COALESCE((SELECT MAX(decided_at) FROM approval_step WHERE request_id=r.id AND ?),r.created_at)) AS DATETIME(6)),
+		CAST(COALESCE(s.decided_at,r.resolved_at) AS DATETIME(6)),COALESCE(r.initiator_id=? OR r.subject_id=?,0),
+		CASE WHEN ? OR r.subject_id=? THEN COALESCE(ac.login_name,'') ELSE '' END,
+		CASE WHEN ? AND `+requestState+`='pending' THEN COALESCE((SELECT GROUP_CONCAT(CAST(side AS CHAR) ORDER BY side)
+			FROM approval_step WHERE request_id=r.id AND decision IS NULL),'') ELSE '' END,ac.id,v.blob_id
 		FROM approval_request r LEFT JOIN organization o ON o.id=r.target_org_id LEFT JOIN account ac ON ac.id=r.subject_id
+		LEFT JOIN avatar v ON v.account_id=ac.id
 		LEFT JOIN approval_step s `+join+` WHERE `+where+` ORDER BY `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -303,8 +381,13 @@ func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID
 	out := []RequestView{}
 	for rows.Next() {
 		var r RequestView
-		if err := rows.Scan(&r.ID, &r.Target, &r.Kind, &r.State, &r.TargetName, &r.Applicant, &r.Reason, &r.Version, &r.Side, &r.StepOrg, &r.CanWithdraw, &r.CanAccept, &r.AcceptedAt, &r.Decision); err != nil {
+		var pendingSides string
+		if err := rows.Scan(&r.ID, &r.Target, &r.Kind, &r.State, &r.TargetName, &r.Applicant, &r.Reason, &r.Version, &r.Side, &r.StepOrg, &r.CanWithdraw, &r.CanAccept, &r.AcceptedAt, &r.Decision,
+			&r.CreatedAt, &r.ExpiresAt, &r.UpdatedAt, &r.DecidedAt, &r.IsApplicant, &r.Login, &pendingSides, &r.avatarAccount, &r.avatarBlob); err != nil {
 			return nil, err
+		}
+		if pendingSides != "" {
+			r.PendingSides = strings.Split(pendingSides, ",")
 		}
 		r.CanDecide = r.State == "pending" && r.Side != "" && r.Decision == "" && (r.Kind != "bootstrap" || r.AcceptedAt != nil)
 		out = append(out, r)
@@ -315,8 +398,16 @@ func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID
 	return out, nil
 }
 
+func (p *Service) memberAvatars(ctx context.Context, members []Member) {
+	for i := range members {
+		members[i].avatarAccount = members[i].ID
+	}
+	p.loadAvatars(ctx, len(members), func(i int) *AvatarPreview { return &members[i].AvatarPreview })
+}
+
 func (p *Service) ReadDuty(ctx context.Context, a session.Actor, org uuid.UUID) ([]Member, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,d.id FROM admin_duty d JOIN account a ON a.id=d.account_id
+	rows, err := p.db.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,d.id,v.blob_id FROM admin_duty d JOIN account a ON a.id=d.account_id
+		LEFT JOIN avatar v ON v.account_id=a.id
 		WHERE d.org_id=? AND d.live_slot=1 AND (? OR EXISTS(SELECT 1 FROM admin_duty self WHERE self.account_id=? AND self.org_id=d.org_id AND self.live_slot=1))
 		ORDER BY a.display_name,a.id LIMIT 100`, org[:], a.System, a.ID[:])
 	if err != nil {
@@ -326,12 +417,16 @@ func (p *Service) ReadDuty(ctx context.Context, a session.Actor, org uuid.UUID) 
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership); err != nil {
+		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.avatarBlob); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	p.memberAvatars(ctx, out)
+	return out, nil
 }
 
 func (p *Service) BaseDirectory(ctx context.Context, a session.Actor) ([]organization.Organization, error) {

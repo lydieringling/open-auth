@@ -73,36 +73,63 @@ try {
   assert.deepEqual(localTimeOptions('2026-11-01T01:30', 'America/Los_Angeles'), ['2026-11-01T08:30:00.000Z', '2026-11-01T09:30:00.000Z']);
 
   const narrow = await pageAt(390);
-  await visit(narrow, '/#onboarding', '应用接入');
-  await narrow.waitForURL(origin + '/manual/integration');
-  for (const [path, title] of [
-    ['/manual', '系统手册'], ['/manual/identity', '账号与登录'],
-    ['/manual/organization', '组织与人员'], ['/manual/applications', '应用使用与管理'], ['/manual/integration', '应用接入'],
-    ['/manual/integration/guide#从我的应用快速登录', '接入指南'], ['/manual/integration/protocol#应用组织目录', '接入协议'],
-  ]) {
-    await visit(narrow, path, title);
+  await visit(narrow, '/manual', '系统手册');
+  const toc = narrow.getByRole('navigation', { name: '本页目录' });
+  const chapters = ['identity', 'organization', 'applications', 'integration', 'guide', 'protocol'];
+  await narrow.locator('article #protocol-应用组织目录').waitFor();
+  await button(toc, '展开小节').click();
+  await toc.getByRole('link', { name: '处理审批', exact: true }).press('Enter');
+  await narrow.waitForFunction(() => document.activeElement?.id === '处理审批');
+  await button(toc, '收起小节').click();
+  for (const id of chapters) {
+    await toc.locator('a[href="/manual#' + id + '"]').press('Enter');
+    await narrow.waitForURL(origin + '/manual#' + id);
+    await narrow.waitForFunction((id) => document.activeElement?.id === id, id);
     await assertLayout(narrow);
   }
-  assert.match(decodeURIComponent(narrow.url()), /\/manual\/integration\/protocol#应用组织目录$/);
-  await narrow.locator('article #应用组织目录').waitFor();
+  await narrow.locator('article #protocol-可选快速登录 + p').getByRole('link', { name: '接入指南' }).click();
+  await narrow.waitForFunction(() => document.activeElement?.id === 'guide-从我的应用快速登录');
+  await narrow.locator('article #guide').getByRole('link').click();
+  await narrow.locator('article').getByRole('link', { name: '应用组织目录协议' }).click();
+  assert.match(decodeURIComponent(narrow.url()), /\/manual#protocol-应用组织目录$/);
+  const guide = Promise.withResolvers();
+  await narrow.route('**/v2/public/integration/guide.md', async (route) => {
+    await guide.promise;
+    await route.continue();
+  }, { times: 1 });
   await narrow.reload();
-  await heading(narrow, '接入协议');
-  for (const old of ['/onboarding', '/onboarding/guide', '/onboarding/protocol', '/manual/missing']) {
+  await heading(narrow, '系统手册');
+  await narrow.locator('article #protocol-应用组织目录').waitFor();
+  guide.resolve();
+  await narrow.locator('article #guide-从我的应用快速登录').waitFor();
+  await narrow.evaluate(() => document.fonts.ready);
+  await narrow.waitForFunction(() => {
+    const top = document.getElementById('protocol-应用组织目录')?.getBoundingClientRect().top;
+    return top >= document.querySelector('main').getBoundingClientRect().top && top < 150;
+  });
+  for (const old of ['/onboarding', '/onboarding/guide', '/onboarding/protocol', '/manual/missing',
+    '/manual/identity', '/manual/organization', '/manual/applications', '/manual/integration',
+    '/manual/integration/guide', '/manual/integration/protocol']) {
     assert.equal((await narrow.request.get(origin + old, { maxRedirects: 0 })).status(), 404);
   }
-  const breadcrumbs = narrow.locator('main nav');
-  assert.equal(await breadcrumbs.getByRole('link', { name: '系统手册', exact: true }).getAttribute('href'), '/manual');
-  assert.equal(await breadcrumbs.getByRole('link', { name: '应用接入', exact: true }).getAttribute('href'), '/manual/integration');
 
   await login(narrow, fixture.Cross, '/account/applications');
   await heading(narrow, '我的应用');
-  await narrow.getByRole('heading', { name: 'P07 browser second base', exact: true }).waitFor();
+  const ownApp = narrow.getByRole('region', { name: 'M3 p07-browser-app', exact: true });
+  await ownApp.locator('img[src*="/logo?v="]').evaluate((image) => image.decode());
+  await button(ownApp, '收藏 M3 p07-browser-app').click();
+  await narrow.reload();
+  await button(ownApp, '取消收藏 M3 p07-browser-app').waitFor();
+  await button(narrow, '仅看收藏').click();
+  assert.equal(await narrow.getByRole('region', { name: 'M3 p07-browser-peer', exact: true }).count(), 0);
+  await button(narrow, '清除筛选').click();
+  await narrow.getByText('P07 browser second base', { exact: true }).first().waitFor();
   await narrow.getByRole('combobox', { name: '基地' }).click();
   await narrow.getByRole('option', { name: 'P07 browser second base', exact: true }).click();
   await narrow.getByRole('heading', { name: 'M3 p07-browser-peer', exact: true }).waitFor();
   assert.equal(await narrow.getByRole('heading', { name: 'M3 p07-browser-app', exact: true }).count(), 0);
-  await narrow.getByRole('link', { name: '资料与安全', exact: true }).last().click();
-  await heading(narrow, '资料与安全');
+  await narrow.getByRole('main').getByRole('link', { name: '我的资料', exact: true }).click();
+  await heading(narrow, '我的资料');
   assert.equal(await narrow.getByRole('link', { name: '修改密码', exact: true }).count(), 0);
   assert.equal(await narrow.getByRole('combobox', { name: '账户时区' }).inputValue(), 'Asia/Shanghai');
   assert(await button(narrow, '展开时区选项').evaluate((indicator) => {
@@ -111,19 +138,28 @@ try {
     return getComputedStyle(indicator).borderTopWidth === '0px' && control.top > input.top && control.bottom < input.bottom;
   }), 'time zone toggle should sit inside the input without a second border');
   await saveProfileField(narrow, 'name', 'P07 browser updated cross', 'display_name');
-  await visit(narrow, '/account', '资料与安全');
+  await visit(narrow, '/account?view=profile', '我的资料');
   await saveProfileField(narrow, 'phone', '021-5550-4321', 'phone');
-  await visit(narrow, '/account', '资料与安全');
+  await visit(narrow, '/account?view=profile', '我的资料');
   await saveZone(narrow, 'America/Los_Angeles', '021-5550-1234');
   await narrow.goto(origin + '/credentials/password');
   await narrow.waitForURL(origin + '/account/applications');
   await narrow.goto(origin + '/system');
-  await narrow.waitForURL(origin + '/account/applications');
+  await narrow.waitForURL(origin + '/account/applications?notice=restricted');
+  await narrow.getByText(/当前受限会话无法打开原页面/).waitFor();
+  await narrow.goto(origin + '/account?view=security');
+  await narrow.waitForURL(origin + '/account/applications?notice=restricted');
   await assertLayout(narrow);
+  await narrow.context().clearCookies();
+  await login(narrow, fixture.Reader, '/account');
+  await heading(narrow, '个人中心');
+  await visit(narrow, '/account/applications', '我的应用');
+  await button(ownApp, '收藏 M3 p07-browser-app').waitFor();
   await narrow.context().close();
 
   const desktop = await pageAt(1440);
-  await login(desktop, fixture.Admin, '/account');
+  await login(desktop, fixture.Admin, '/system');
+  await heading(desktop, '系统概览');
   await visit(desktop, '/system/audit', '审计记录');
   const fieldTops = await desktop.locator('main [name=from], main [name=to], main [name=action], main [name=outcome]')
     .evaluateAll(nodes => nodes.map(node => node.closest('.MuiOutlinedInput-root').getBoundingClientRect().top));
@@ -134,7 +170,7 @@ try {
   await desktop.getByRole('tab', { name: '管理审计', exact: true }).click();
   await desktop.locator('input[name=action]').fill('p07_fixed_time');
   await desktop.getByRole('row').filter({ hasText: 'p07_fixed_time' }).getByText(/09:30:00/).waitFor();
-  await visit(desktop, '/account', '资料与安全');
+  await visit(desktop, '/account?view=profile', '我的资料');
   await saveZone(desktop, 'America/Los_Angeles');
   await visit(desktop, '/system/audit', '审计记录');
   await desktop.locator('input[name=action]').fill('p07_fixed_time');
@@ -158,7 +194,7 @@ try {
   const scheduled = desktop.waitForResponse((response) => response.url().endsWith('/lifecycle') && response.request().method() === 'POST');
   await desktop.locator('form').getByRole('button', { name: /预约|计划/ }).click();
   assert.equal((await scheduled).status(), 200);
-  await visit(desktop, '/account', '资料与安全');
+  await visit(desktop, '/account?view=profile', '我的资料');
   await saveZone(desktop, 'UTC');
   await visit(desktop, app + '?view=delivery', 'M3 p07-browser-app');
   await desktop.getByText(/09:30:00/).waitFor();
@@ -233,8 +269,7 @@ try {
   await reader.getByRole('link', { name: '查看开放的直属名单', exact: true }).click();
   const rosterItems = reader.getByRole('region', { name: /的直属成员$/ }).getByRole('listitem');
   await button(reader, '下一页').click();
-  await button(reader, '上一页').waitFor();
-  assert(await button(reader, '上一页').isEnabled());
+  await button(reader, '上一页').and(reader.locator('button:enabled')).waitFor();
   await desktop.goto(origin + org + '?action=rename');
   const renamed = 'P07 browser renamed department';
   await desktop.locator('main input[name=name]').fill(renamed);
@@ -244,7 +279,7 @@ try {
   await reader.evaluate(() => window.dispatchEvent(new Event('focus')));
   await reader.getByText('名单分页已失效，请从第一页重新查看。', { exact: true }).waitFor();
   await button(reader, '从第一页查看').click();
-  await button(reader, '下一页').waitFor();
+  await button(reader, '下一页').and(reader.locator('button:enabled')).waitFor();
   assert.equal(await rosterItems.count(), 50);
   assert.equal(await button(reader, '上一页').isEnabled(), false);
   await button(visibility, '编辑').click();

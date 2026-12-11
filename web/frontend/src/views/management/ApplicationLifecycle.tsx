@@ -108,7 +108,9 @@ export default function ApplicationLifecycle({ application, section, delivery, o
             fields={(data) => ({
               action: current, expected_version: application.version, reason: text(data, 'reason'),
               ...(current === 'configure' ? {
-                name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')), sync_display_name: data.has('names'), sync_time_zone: data.has('time_zone'),
+                name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')),
+                sync_display_name: data.has('names'), sync_time_zone: data.has('time_zone'),
+                ...(application.sync_avatar !== undefined && { sync_avatar: data.has('avatar') }),
                 launch_uri: text(data, 'launch').trim() || null,
                 ...(application.state === 'paused' ? { redirect_uri: text(data, 'redirect') } : {}),
               } : {}),
@@ -126,6 +128,8 @@ export default function ApplicationLifecycle({ application, section, delivery, o
                   helperText={t('applications.fields.launchHint')} slotProps={{ htmlInput: { maxLength: 2048 } }} />
                 <FormControlLabel control={<Checkbox name="names" defaultChecked={application.sync_display_name} />}
                   label={t('applications.lifecycle.syncNames')} />
+                {application.sync_avatar !== undefined && <FormControlLabel control={<Checkbox name="avatar" defaultChecked={application.sync_avatar} />}
+                  label={t('applications.lifecycle.syncAvatars')} />}
                 <FormControlLabel control={<Checkbox name="time_zone" defaultChecked={application.sync_time_zone} />}
                   label={t('applications.lifecycle.syncTimeZones')} />
               </>

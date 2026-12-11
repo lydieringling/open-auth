@@ -43,13 +43,13 @@ func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org,
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.base_id,r.name,r.state,r.app_key,c.id,c.audience,r.version,
 		r.branding_version,r.state<>'closed' AND EXISTS(SELECT 1 FROM app_logo l WHERE l.registration_id=r.id),
-		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,? AND r.sync_time_zone,
+		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,? AND r.sync_avatar,? AND r.sync_time_zone,
 		r.credential_version,c.secret_version,b.name,IF(?,COALESCE(r.launch_uri,''),'')
 		FROM app_registration r JOIN oidc_client c ON c.registration_id=r.id JOIN organization b ON b.id=r.base_id
 		WHERE r.id>? AND (? IS NULL OR r.id=?) AND (? IS NULL OR r.base_id=?) AND (?='' OR r.state=?)
 		AND (? OR EXISTS(SELECT 1 FROM grant_source g
 			WHERE g.registration_id=r.id AND g.holder_org_id=? AND g.ended_at IS NULL)) ORDER BY `+order+` LIMIT ?`,
-		a.System, a.System, a.System, a.System, a.System, after[:], id, id, dbx.NullableID(base), base[:], state, state, a.System, org[:], limit)
+		a.System, a.System, a.System, a.System, a.System, a.System, after[:], id, id, dbx.NullableID(base), base[:], state, state, a.System, org[:], limit)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org,
 	for rows.Next() {
 		var v ApplicationView
 		if err := rows.Scan(&v.ID, &v.Base, &v.Name, &v.State, &v.Key, &v.Client, &v.Audience,
-			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.SyncTimeZone, &v.CredentialVersion, &v.OIDCSecretVersion, &v.BaseName, &v.LaunchURI); err != nil {
+			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.SyncAvatar, &v.SyncTimeZone, &v.CredentialVersion, &v.OIDCSecretVersion, &v.BaseName, &v.LaunchURI); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -90,6 +90,7 @@ type ApplicationView struct {
 	LaunchURI         string    `json:"launch_uri,omitempty"`
 	TTL               uint32    `json:"ttl_seconds,omitempty"`
 	SyncDisplay       bool      `json:"sync_display_name"`
+	SyncAvatar        bool      `json:"sync_avatar"`
 	SyncTimeZone      bool      `json:"sync_time_zone"`
 	CredentialVersion uint64    `json:"credential_version,string"`
 	OIDCSecretVersion uint64    `json:"oidc_secret_version,string"`

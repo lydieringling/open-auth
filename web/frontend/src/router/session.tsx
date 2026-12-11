@@ -1,20 +1,25 @@
-import { createContext, useContext, useEffect, useEffectEvent, useState } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { matchPath, Outlet, useLocation } from 'react-router';
 import { ApiError, sessionExpiredEvent } from '../api/client';
-import { type Me } from '../api/management';
+import type { Me, Profile } from '../api/management';
 import { useResource } from '../hooks/useResource';
 import useMailCode from '../hooks/useMailCode';
+import { useSessionDeadline } from '../hooks/useSessionDeadline';
 
 interface Session {
   me: Me;
+  profile: ReturnType<typeof useResource<Profile>>;
+  deadline: ReturnType<typeof useSessionDeadline>;
   actingOrgId?: string;
   emailCode: string;
   reload: () => void;
   savedTimeZone: (zone: string, version?: string) => void;
 }
 
+type DashboardIdentity = Pick<Session, 'me' | 'profile' | 'actingOrgId'>;
+
 type SessionState =
-  | { status: 'checking' }
+  | { status: 'checking'; previous?: DashboardIdentity }
   | { status: 'anonymous' }
   | { status: 'unavailable'; error: unknown; retry: () => void }
   | { status: 'authenticated'; session: Session };
@@ -31,6 +36,14 @@ export function useSessionState() {
   return useContext(SessionContext);
 }
 
+// Only the persistent frame may display the previous identity during a path check.
+// Protected outlets still require a newly authenticated session via useSession().
+export function useDashboardIdentity(): DashboardIdentity | undefined {
+  const state = useSessionState();
+  if (state.status === 'authenticated') return state.session;
+  if (state.status === 'checking') return state.previous;
+}
+
 export function useSession() {
   const state = useSessionState();
   if (state.status !== 'authenticated') throw new Error('An authenticated platform session is required.');
@@ -38,22 +51,36 @@ export function useSession() {
 }
 
 export function PlatformSession() {
-  const { pathname } = useLocation();
-  const current = useResource<Me>('/management/me');
+  const { pathname, key } = useLocation();
+  const current = useResource<Me>('/management/me', undefined, pathname);
   const emailCode = useMailCode(pathname === '/credentials/email');
   const [expired, setExpired] = useState(false);
   const [timeZone, setTimeZone] = useState<{ zone: string; version: string; scope: string }>();
   const me = current.data;
   const [selection, setSelection] = useState(readSelection);
   const fromPath = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
-  const prefix = me?.navigation_scope ? me.navigation_scope + '/' : undefined;
+  const previous = current.lastData;
+  const scope = (me ?? previous)?.navigation_scope;
+  const prefix = scope ? scope + '/' : undefined;
   const remembered = prefix && selection.startsWith(prefix) ? selection.slice(prefix.length) : undefined;
   const hasDuty = (id?: string) => me?.duties.some((duty) => duty.organization_id === id);
   const actingOrgId = hasDuty(fromPath) ? fromPath : hasDuty(remembered) ? remembered : undefined;
   const anonymous = expired || (current.error instanceof ApiError && current.error.status === 401);
+  const profileOwner = anonymous || current.error ? undefined : me ?? current.lastData;
+  const profile = useResource<Profile>(profileOwner ? '/profile' : null, undefined, profileOwner?.navigation_scope);
+  const profileVersion = useRef<typeof profileOwner>(undefined);
+  const refreshProfile = useEffectEvent(() => {
+    if (profileOwner && profileVersion.current?.navigation_scope === profileOwner.navigation_scope &&
+      profileVersion.current.version !== profileOwner.version) profile.reload();
+    profileVersion.current = profileOwner;
+  });
+  useEffect(() => {
+    refreshProfile();
+  }, [profileOwner?.navigation_scope, profileOwner?.version]);
+  const deadline = useSessionDeadline(profileOwner?.navigation_scope, profileOwner?.session_expires_at, key, current.reload);
 
   useEffect(() => {
-    if (!prefix && !anonymous) return;
+    if (!me && !anonymous) return;
     const next = !anonymous && prefix && actingOrgId ? prefix + actingOrgId : '';
     setSelection(next);
     try {
@@ -62,14 +89,11 @@ export function PlatformSession() {
     } catch {
       // The current tab can still keep the selection in memory.
     }
-  }, [actingOrgId, anonymous, prefix]);
+  }, [actingOrgId, anonymous, me, prefix]);
 
   const recheckSession = useEffectEvent(() => {
     if (me) current.reload();
   });
-  useEffect(() => {
-    recheckSession();
-  }, [pathname]);
   useEffect(() => {
     const recheck = () => recheckSession();
     const expire = () => setExpired(true);
@@ -81,8 +105,10 @@ export function PlatformSession() {
     };
   }, []);
 
-  let state: SessionState = { status: 'checking' };
-  if (expired) {
+  let state: SessionState = { status: 'checking', previous: previous && {
+    me: previous, profile, actingOrgId: remembered,
+  } };
+  if (anonymous) {
     state = { status: 'anonymous' };
   } else if (me) {
     state = {
@@ -90,6 +116,8 @@ export function PlatformSession() {
       session: {
         me: timeZone?.scope === me.navigation_scope && BigInt(timeZone.version) > BigInt(me.version)
           ? { ...me, time_zone: timeZone.zone } : me,
+        profile,
+        deadline,
         actingOrgId,
         emailCode,
         reload: current.reload,
@@ -99,8 +127,6 @@ export function PlatformSession() {
         },
       },
     };
-  } else if (current.error instanceof ApiError && current.error.status === 401) {
-    state = { status: 'anonymous' };
   } else if (current.error) {
     state = { status: 'unavailable', error: current.error, retry: current.reload };
   }

@@ -20,6 +20,7 @@ import { messageEndpoint, messagePath, messageReadEvent, type Message } from '..
 import type { CursorPage } from '../api/management';
 import { Resource } from '../components/common/Feedback';
 import { useResource } from '../hooks/useResource';
+import { useUnreadMessages } from '../hooks/useUnreadMessages';
 import { useMessageLabel } from '../i18n/useMessageLabel';
 import { useAccountTime } from '../time/useAccountTime';
 
@@ -35,11 +36,10 @@ export default function MessageButton({ restricted }: { restricted: boolean }) {
   const [openAt, setOpenAt] = useState<string>();
   const open = openAt === key;
   const endpoint = messageEndpoint(restricted);
-  const count = useResource<{ unread: number }>(endpoint + '/unread');
+  const count = useUnreadMessages();
   const preview = useResource<CursorPage<Message>>(open ? endpoint : null);
   const refresh = useEffectEvent(() => {
-    count.reload();
-    if (open) preview.reload();
+    if (open && !document.hidden) preview.reload();
   });
   useEffect(() => {
     const refreshVisible = () => { if (!document.hidden) refresh(); };
@@ -65,7 +65,8 @@ export default function MessageButton({ restricted }: { restricted: boolean }) {
     anchor.current?.focus();
   }
   const unread = count.data?.unread ?? 0;
-  const label = unread > 0 ? t('messagesUnread', { count: unread }) : t('pages.messages');
+  const label = unread > 99 ? t('messagesUnreadCapped', { count: unread })
+    : unread > 0 ? t('messagesUnread', { count: unread }) : t('pages.messages');
   const path = messagePath(restricted);
   return <ClickAwayListener onClickAway={() => { if (open) close(); }}>
     <Box onKeyDown={(event) => {
@@ -77,7 +78,11 @@ export default function MessageButton({ restricted }: { restricted: boolean }) {
             if (open) { setOpenAt(undefined); void navigate(path); }
             else { setOpenAt(key); count.reload(); }
           }}>
-          <Badge color="primary" badgeContent={unread} max={99}><NotificationsOutlined fontSize="small" /></Badge>
+          {unread > 0 ? <Badge color="primary" badgeContent={unread} max={99} slotProps={{ badge: {
+            'aria-hidden': true, sx: { pointerEvents: 'none', fontSize: '0.6875rem', height: 16, minWidth: 16, px: 0.5, top: -5, right: unread > 99 ? 4 : 1 },
+          } }}>
+            <NotificationsOutlined fontSize="small" />
+          </Badge> : <NotificationsOutlined fontSize="small" />}
         </IconButton>
       </Tooltip>
       <Popper open={open} anchorEl={anchor.current} placement="bottom-end" sx={{ zIndex: (theme) => theme.zIndex.modal }}
@@ -87,15 +92,22 @@ export default function MessageButton({ restricted }: { restricted: boolean }) {
         }}>
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography id={id + '-title'} variant="subtitle1">{t('management:messages.preview')}</Typography>
-            <IconButton ref={closeButton} size="small" aria-label={t('management:messages.closePreview')} onClick={close}><CloseOutlined fontSize="small" /></IconButton>
+            <IconButton ref={closeButton} size="small" aria-label={t('management:messages.closePreview')} onClick={close}
+              sx={{ minWidth: 40, minHeight: 40 }}><CloseOutlined fontSize="small" /></IconButton>
           </Stack>
           <Resource query={preview}>{({ data }) => data.length ? <List disablePadding>
-            {data.slice(0, 5).map((message) => <ListItemButton key={message.id} component={Link}
-              to={messagePath(restricted, message.id)} onClick={() => setOpenAt(undefined)} sx={{ px: 0.5 }}>
-              <ListItemText primary={titleFor(message)} secondary={format(message.created_at)}
-                slotProps={{ primary: { sx: { fontWeight: message.read_at ? 400 : 700, overflowWrap: 'anywhere' } } }} />
-              {!message.read_at && <Typography variant="caption" color="primary.main">{t('management:messages.unread')}</Typography>}
-            </ListItemButton>)}
+            {data.slice(0, 5).map((message) => {
+              const title = titleFor(message);
+              return <Box component="li" key={message.id}>
+                <ListItemButton component={Link} to={messagePath(restricted, message.id)} onClick={() => setOpenAt(undefined)} sx={{ px: 0.5, gap: 1 }}>
+                  <ListItemText primary={title} secondary={format(message.created_at)}
+                    slotProps={{ primary: { noWrap: true, title, sx: { fontWeight: message.read_at ? 400 : 700 } } }} />
+                  {!message.read_at && <Typography variant="caption" color="primary.main" sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    {t('management:messages.unread')}
+                  </Typography>}
+                </ListItemButton>
+              </Box>;
+            })}
           </List> : <Typography color="text.secondary">{t('management:messages.empty')}</Typography>}</Resource>
           <Button component={Link} to={path} fullWidth onClick={() => setOpenAt(undefined)}>{t('management:messages.viewAll')}</Button>
         </Paper>

@@ -15,6 +15,7 @@ export default function LanguageMenu() {
   const menuId = id + '-menu';
   const open = Boolean(anchor);
   const current = resolveLocale(i18n.resolvedLanguage);
+  if (localeOptions.length <= 1) return null;
 
   return (
     <>

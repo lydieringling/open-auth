@@ -34,16 +34,27 @@ func TestFrontendReadsCurrentBuild(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/account", nil))
 		content := w.Body.String()
 		match := noncePattern.FindStringSubmatch(content)
-		if w.Code != 200 || !strings.Contains(content, asset) || len(match) != 2 || match[1] == last ||
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(content, asset) || len(match) != 2 || match[1] == last ||
 			!strings.Contains(w.Header().Get("Content-Security-Policy"), "'nonce-"+match[1]+"'") {
 			t.Fatal("page did not use the current build and unique CSP nonce")
 		}
 		last = match[1]
 	}
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "noto-serif-sc-ui-abcd1234.woff2"), []byte("font"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	font := httptest.NewRecorder()
+	mux.ServeHTTP(font, httptest.NewRequest("GET", "/assets/noto-serif-sc-ui-abcd1234.woff2", nil))
+	if font.Code != 200 || font.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatal("expected an immutable font asset")
+	}
 	for path, want := range map[string]int{
-		"/manual": http.StatusOK, "/manual/identity": http.StatusOK, "/manual/organization": http.StatusOK,
-		"/manual/applications": http.StatusOK, "/manual/integration": http.StatusOK,
-		"/manual/integration/guide": http.StatusOK, "/manual/integration/protocol": http.StatusOK,
+		"/manual": http.StatusOK, "/manual/identity": http.StatusNotFound, "/manual/organization": http.StatusNotFound,
+		"/manual/applications": http.StatusNotFound, "/manual/integration": http.StatusNotFound,
+		"/manual/integration/guide": http.StatusNotFound, "/manual/integration/protocol": http.StatusNotFound,
 		"/onboarding": http.StatusNotFound, "/onboarding/guide": http.StatusNotFound,
 		"/onboarding/protocol": http.StatusNotFound, "/onboarding/missing": http.StatusNotFound, "/manual/missing": http.StatusNotFound,
 	} {

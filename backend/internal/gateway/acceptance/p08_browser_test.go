@@ -51,6 +51,10 @@ func TestP08Browser(t *testing.T) {
 			"state": state, "expected_version": fmt.Sprint(version), "reason": "Cross-base account recovery fixture",
 		}, nil, 200)
 	}
+	sqlExec(t, s.db, `INSERT INTO audit_entry (id, occurred_at, retain_until, category, action, outcome, result_code)
+		WITH RECURSIVE rows_to_insert (n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows_to_insert WHERE n<51)
+		SELECT UUID_TO_BIN(UUID()), UTC_TIMESTAMP(6), DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 365 DAY),
+			'business_write', 'p09_audit_page_fixture', 'success', 'OK' FROM rows_to_insert`)
 	frontend, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "web", "frontend"))
 	if err != nil {
 		t.Fatal(err)
@@ -70,12 +74,13 @@ func TestP08Browser(t *testing.T) {
 		Member            consoleIdentity
 		Cross             consoleIdentity
 		MemberID          uuid.UUID
+		DepartmentID      uuid.UUID
 		AdminAudit        uuid.UUID
 		PermissionMessage uuid.UUID
 		RegistrationIDs   []uuid.UUID
 	}{
 		Origin: s.origin, Admin: consoleIdentity{Login: "acceptance-admin", Password: f.adminPassword},
-		Member: member, Cross: cross, MemberID: member.id, AdminAudit: adminAudit,
+		Member: member, Cross: cross, MemberID: member.id, DepartmentID: dept, AdminAudit: adminAudit,
 		PermissionMessage: permissionMessage, RegistrationIDs: []uuid.UUID{regs[0].ID, regs[1].ID},
 	})
 	if err != nil {

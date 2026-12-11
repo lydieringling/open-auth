@@ -10,6 +10,7 @@ import (
 	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
+	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
@@ -23,11 +24,12 @@ type Service struct {
 	keys          secret.Fingerprints
 	cipher        secret.PayloadCipher
 	operations    *operation.Store
+	profiles      *profile.Service
 	allowLoopback bool
 }
 
-func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.PayloadCipher, operations *operation.Store, allowLoopback bool) *Service {
-	return &Service{db: db, engine: e, keys: keys, cipher: cipher, operations: operations, allowLoopback: allowLoopback}
+func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.PayloadCipher, operations *operation.Store, profiles *profile.Service, allowLoopback bool) *Service {
+	return &Service{db: db, engine: e, keys: keys, cipher: cipher, operations: operations, profiles: profiles, allowLoopback: allowLoopback}
 }
 
 type NewApplication struct {

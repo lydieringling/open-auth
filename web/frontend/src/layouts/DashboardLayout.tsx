@@ -4,17 +4,20 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import Box from '@mui/material/Box';
 import Toolbar from '@mui/material/Toolbar';
 import { Outlet } from 'react-router';
+import { useTranslation } from 'react-i18next';
 import useContentScroll from './useContentScroll';
 import AppHeader from './AppHeader';
 import DashboardSidebar from './DashboardSidebar';
 import type { NavigationGroup } from './navigation';
 
-export default function DashboardLayout({ navigation, actions, children }: {
+export default function DashboardLayout({ navigation, actions, duties, children }: {
   navigation: NavigationGroup[];
   actions?: React.ReactNode;
+  duties?: boolean;
   children?: React.ReactNode;
 }) {
   const theme = useTheme();
+  const { t } = useTranslation('navigation');
 
   const [isDesktopNavigationExpanded, setIsDesktopNavigationExpanded] =
     React.useState(true);
@@ -56,9 +59,16 @@ export default function DashboardLayout({ navigation, actions, children }: {
         width: '100%',
       }}
     >
+      <Box component="a" href="#main-content" onClick={(event) => { event.preventDefault(); main.current?.focus(); }}
+        sx={{ position: 'absolute', top: 8, left: 8, zIndex: theme.zIndex.modal + 1, p: 1,
+          bgcolor: 'background.paper', color: 'text.primary', transform: 'translateY(-150%)',
+          '&:focus': { transform: 'none' } }}>
+        {t('skipToContent')}
+      </Box>
       <AppHeader
         menu={{ expanded: isNavigationExpanded, onToggle: setIsNavigationExpanded }}
         actions={actions}
+        duties={duties}
       />
       <DashboardSidebar
         expanded={isNavigationExpanded}
@@ -77,6 +87,7 @@ export default function DashboardLayout({ navigation, actions, children }: {
         <Toolbar sx={{ displayPrint: 'none' }} />
         <Box
           component="main"
+          id="main-content"
           ref={main}
           tabIndex={-1}
           onScroll={onScroll}
@@ -85,6 +96,7 @@ export default function DashboardLayout({ navigation, actions, children }: {
             flexDirection: 'column',
             flex: 1,
             overflow: 'auto',
+            scrollPaddingTop: 'var(--page-title-height, 0px)',
           }}
         >
           {children ?? <Outlet />}

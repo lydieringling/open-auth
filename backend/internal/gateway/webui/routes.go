@@ -17,28 +17,30 @@ const organizationActions = "rename|archive"
 const memberActions = "removeMember|assign|status|renameAccount|activate|reset|change|hireDate"
 
 var auditQuery = map[string]string{"operation": "id", "task": "id", "tab": "personal", "record": "id"}
+var approvalQuery = map[string]string{"kind": "register|join|transfer|assign_child|leave|resign|bootstrap", "state": "actionable|all|pending|approved|rejected|withdrawn|expired|invalid"}
+var activationQuery = map[string]string{"state": "all|needs_action|mail_pending|awaiting_recipient"}
 
 // Keep the page entry and the post-login destinations on the same route table.
 // Public pages and credential actions do not need a post-login destination.
 var consolePages = []pageRoute{
-	{"/account", map[string]string{"section": "messages|audit", "message": "id", "record": "id"}},
+	{"/account", map[string]string{"view": "profile|security", "section": "messages|audit", "message": "id", "record": "id", "unread": "true"}},
 	{"/account/audit", map[string]string{"record": "id"}},
 	{"/account/requests", map[string]string{"action": "create"}},
 	{"/account/requests/{requestId}", map[string]string{"decision": "accept|withdraw"}},
-	{"/account/messages", nil},
+	{"/account/messages", map[string]string{"kind": "approval|invitation|result|member_change", "unread": "true"}},
 	{"/account/messages/{messageId}", nil},
 	{"/account/organizations", nil},
 	{"/account/organizations/{orgId}", nil},
 	{"/account/organizations/{orgId}/members", nil},
-	{"/account/applications", nil},
+	{"/account/applications", map[string]string{"notice": "restricted"}},
 	{"/orgs", nil},
 	{"/orgs/{actingOrgId}", map[string]string{"action": "rename|create"}},
 	{"/orgs/{actingOrgId}/children/{childOrgId}", map[string]string{"action": organizationActions + "|duty"}},
 	{"/orgs/{actingOrgId}/members", map[string]string{"action": "create|add"}},
 	{"/orgs/{actingOrgId}/members/{accountId}", map[string]string{"action": memberActions}},
 	{"/orgs/{actingOrgId}/duties", map[string]string{"action": "change"}},
-	{"/orgs/{actingOrgId}/approvals", nil},
-	{"/orgs/{actingOrgId}/approvals/accounts", nil},
+	{"/orgs/{actingOrgId}/approvals", approvalQuery},
+	{"/orgs/{actingOrgId}/approvals/accounts", activationQuery},
 	{"/orgs/{actingOrgId}/approvals/{requestId}/{side}", map[string]string{"decision": "approve|reject"}},
 	{"/orgs/{actingOrgId}/grants", nil},
 	{"/orgs/{actingOrgId}/grants/{registrationId}", map[string]string{"action": "grant"}},
@@ -50,8 +52,8 @@ var consolePages = []pageRoute{
 	{"/system/organizations/{orgId}/members", map[string]string{"action": "create|add"}},
 	{"/system/organizations/{orgId}/members/{accountId}", map[string]string{"action": memberActions}},
 	{"/system/organizations/{orgId}/duties", map[string]string{"action": "change"}},
-	{"/system/approvals", nil},
-	{"/system/approvals/accounts", nil},
+	{"/system/approvals", approvalQuery},
+	{"/system/approvals/accounts", activationQuery},
 	{"/system/approvals/{requestId}/{side}", map[string]string{"decision": "approve|reject"}},
 	{"/system/accounts", map[string]string{"action": "create"}},
 	{"/system/accounts/{accountId}", map[string]string{"action": memberActions + "|alias"}},
@@ -66,8 +68,12 @@ var consolePages = []pageRoute{
 }
 
 func CrossBaseReturnPath(raw string) bool {
-	path, _, _ := strings.Cut(raw, "?")
-	return path == "/account" || path == "/account/applications" || path == "/account/audit"
+	path, search, _ := strings.Cut(raw, "?")
+	query, err := url.ParseQuery(search)
+	if err != nil {
+		return false
+	}
+	return path == "/account" && query.Get("view") != "security" || path == "/account/applications" || path == "/account/audit"
 }
 
 func ValidReturnPath(raw string) bool {
@@ -92,6 +98,11 @@ func ValidReturnPath(raw string) bool {
 			if len(values) != 1 || rule == "" || !validPageValue(rule, values[0]) {
 				return false
 			}
+		}
+		if target.Path == "/account" && (query.Has("view") && len(query) != 1 ||
+			(query.Has("message") || query.Has("unread")) && query.Get("section") != "messages" ||
+			query.Has("record") && query.Get("section") != "audit") {
+			return false
 		}
 		return true
 	}

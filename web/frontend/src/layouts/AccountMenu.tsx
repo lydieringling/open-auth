@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
-import Avatar from '@mui/material/Avatar';
+import UserAvatar from '../components/common/UserAvatar';
 import IconButton from '@mui/material/IconButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListSubheader from '@mui/material/ListSubheader';
@@ -10,15 +10,12 @@ import Skeleton from '@mui/material/Skeleton';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError, post } from '../api/client';
-import type { Profile } from '../api/management';
 import useNotifications from '../hooks/useNotifications/useNotifications';
-import { useResource } from '../hooks/useResource';
-import { useSession } from '../router/session';
+import { useDashboardIdentity } from '../router/session';
 
 export default function AccountMenu() {
   const { t } = useTranslation('navigation');
-  const { me } = useSession();
-  const profile = useResource<Profile>('/profile?v=' + me.version);
+  const { me, profile } = useDashboardIdentity()!;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const loggingOut = useRef(false);
   const notifications = useNotifications();
@@ -44,10 +41,7 @@ export default function AccountMenu() {
         aria-controls={anchor ? 'account-menu' : undefined} onClick={(event) => setAnchor(event.currentTarget)}
         sx={{ p: 0, border: 0, overflow: 'hidden' }}>
         {profile.loading && !profile.data ? <Skeleton animation="wave" variant="rectangular" width="100%" height="100%" /> : (
-          <Avatar alt="" variant="square" src={profile.data?.has_avatar ? '/v1/profile/avatar?v=' + profile.data.version : undefined}
-            sx={{ width: '100%', height: '100%', fontSize: '0.875rem' }}>
-            {Array.from(me.display_name.trim() || me.login_name)[0]}
-          </Avatar>
+          <UserAvatar user={me} profile={profile.data} size="header" />
         )}
       </IconButton>
       <Menu id="account-menu" anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}
@@ -55,7 +49,9 @@ export default function AccountMenu() {
         transformOrigin={{ horizontal: 'right', vertical: 'top' }}
         anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}>
         <ListSubheader>{me.display_name}</ListSubheader>
-        <MenuItem component={Link} to="/account" onClick={() => setAnchor(null)}>{t('pages.account')}</MenuItem>
+        <MenuItem component={Link} to={me.kind === 'cross_base' ? '/account?view=profile' : '/account'} onClick={() => setAnchor(null)}>
+          {t(me.kind === 'cross_base' ? 'pages.profile' : 'pages.account')}
+        </MenuItem>
         <MenuItem onClick={logout}><ListItemIcon><LogoutRounded fontSize="small" /></ListItemIcon>{t('accountMenu.signOut')}</MenuItem>
       </Menu>
     </>

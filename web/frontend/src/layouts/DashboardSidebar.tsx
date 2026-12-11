@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useTheme, type Theme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import Box from '@mui/material/Box';
+import Chip from '@mui/material/Chip';
 import Drawer from '@mui/material/Drawer';
 import List from '@mui/material/List';
 import Toolbar from '@mui/material/Toolbar';
@@ -35,14 +36,15 @@ export default function DashboardSidebar({
   const theme = useTheme();
   const { t } = useTranslation('navigation');
 
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
   const selectedPage = navigation.flatMap((group) => group.items)
-    .filter((item) => matchPath({ path: item.path, end: item.path === '/' }, pathname))
+    .filter((item) => {
+      const [path, query] = item.path.split('?');
+      if (!matchPath({ path, end: ['/', '/account', '/system', '/orgs'].includes(path) }, pathname)) return false;
+      return !query || [...new URLSearchParams(query)].every(([key, value]) => params.get(key) === value);
+    })
     .sort((a, b) => b.path.length - a.path.length)[0]?.path;
-
-  const activeGroup = navigation.flatMap((group) => group.items)
-    .find((item) => item.children?.some((child) => matchPath(child.path, pathname)));
-  const [expandedItems, setExpandedItems] = React.useState<Record<string, boolean>>({});
 
   const isOverSmViewport = useMediaQuery(theme.breakpoints.up('sm'));
   const isOverMdViewport = useMediaQuery(theme.breakpoints.up('md'));
@@ -54,12 +56,8 @@ export default function DashboardSidebar({
   const drawerEnteringDuration = shouldReduceDrawerMotion
     ? 0
     : theme.transitions.duration.enteringScreen;
-  const drawerLeavingDuration = shouldReduceDrawerMotion
-    ? 0
-    : theme.transitions.duration.leavingScreen;
 
   const [isFullyExpanded, setIsFullyExpanded] = React.useState(expanded);
-  const [isFullyCollapsed, setIsFullyCollapsed] = React.useState(!expanded);
 
   React.useEffect(() => {
     if (expanded) {
@@ -80,25 +78,6 @@ export default function DashboardSidebar({
     return undefined;
   }, [drawerEnteringDuration, expanded]);
 
-  React.useEffect(() => {
-    if (!expanded) {
-      if (drawerLeavingDuration === 0) {
-        setIsFullyCollapsed(true);
-        return undefined;
-      }
-
-      const drawerWidthTransitionTimeout = setTimeout(() => {
-        setIsFullyCollapsed(true);
-      }, drawerLeavingDuration);
-
-      return () => clearTimeout(drawerWidthTransitionTimeout);
-    }
-
-    setIsFullyCollapsed(false);
-
-    return undefined;
-  }, [drawerLeavingDuration, expanded]);
-
   const mini = !disableCollapsibleSidebar && !expanded;
 
   const handleSetSidebarExpanded = React.useCallback(
@@ -108,19 +87,9 @@ export default function DashboardSidebar({
     [setExpanded],
   );
 
-  const handlePageItemClick = React.useCallback(
-    (itemId: string, hasNestedNavigation: boolean) => {
-      if (hasNestedNavigation && !mini) {
-        setExpandedItems((previous) => ({
-          ...previous,
-          [itemId]: !(previous[itemId] ?? activeGroup?.path === itemId),
-        }));
-      } else if (isTemporaryViewport && !hasNestedNavigation) {
-        setExpanded(false);
-      }
-    },
-    [mini, setExpanded, isTemporaryViewport, activeGroup?.path],
-  );
+  const handlePageItemClick = React.useCallback(() => {
+    if (isTemporaryViewport) setExpanded(false);
+  }, [isTemporaryViewport, setExpanded]);
 
   const hasDrawerTransitions =
     isOverSmViewport && (!disableCollapsibleSidebar || isOverMdViewport);
@@ -161,26 +130,11 @@ export default function DashboardSidebar({
                 {group.items.map((item) => (
                   <DashboardSidebarPageItem
                     key={item.path}
-                    id={item.path}
                     title={t(item.titleKey)}
                     icon={item.icon}
                     href={item.path}
-                    selected={item.children ? activeGroup?.path === item.path : selectedPage === item.path}
-                    expanded={expandedItems[item.path] ?? activeGroup?.path === item.path}
-                    nestedNavigation={item.children && (
-                      <List dense sx={{ padding: 0, my: 1, pl: mini ? 0 : 1, minWidth: 240 }}>
-                        {item.children.map((child) => (
-                          <DashboardSidebarPageItem
-                            key={child.path}
-                            id={child.path}
-                            title={t(child.titleKey)}
-                            icon={child.icon}
-                            href={child.path}
-                            selected={!!matchPath(child.path, pathname)}
-                          />
-                        ))}
-                      </List>
-                    )}
+                    action={item.count === undefined ? undefined : <Chip size="small" label={item.count} />}
+                    selected={selectedPage === item.path}
                   />
                 ))}
               </React.Fragment>
@@ -189,7 +143,7 @@ export default function DashboardSidebar({
         </Box>
       </React.Fragment>
     ),
-    [mini, hasDrawerTransitions, isFullyExpanded, expandedItems, pathname, navigation, activeGroup?.path, selectedPage, t],
+    [mini, hasDrawerTransitions, isFullyExpanded, navigation, selectedPage, t],
   );
 
   const getDrawerSharedSx = React.useCallback(
@@ -225,20 +179,18 @@ export default function DashboardSidebar({
       onPageItemClick: handlePageItemClick,
       mini,
       fullyExpanded: isFullyExpanded,
-      fullyCollapsed: isFullyCollapsed,
       hasDrawerTransitions,
     };
   }, [
     handlePageItemClick,
     mini,
     isFullyExpanded,
-    isFullyCollapsed,
     hasDrawerTransitions,
   ]);
 
   return (
     <DashboardSidebarContext.Provider value={sidebarContextValue}>
-      <Drawer
+      {isTemporaryViewport ? <Drawer
         container={container}
         variant="temporary"
         open={expanded && isTemporaryViewport}
@@ -258,28 +210,12 @@ export default function DashboardSidebar({
         ]}
       >
         {getDrawerContent()}
-      </Drawer>
-      <Drawer
+      </Drawer> : <Drawer
         variant="permanent"
-        sx={[
-          {
-            display: {
-              xs: 'none',
-              sm: disableCollapsibleSidebar ? 'none' : 'block',
-              md: 'none',
-            },
-          },
-          getDrawerSharedSx(false),
-        ]}
+        sx={getDrawerSharedSx(false)}
       >
         {getDrawerContent()}
-      </Drawer>
-      <Drawer
-        variant="permanent"
-        sx={[{ display: { xs: 'none', md: 'block' } }, getDrawerSharedSx(false)]}
-      >
-        {getDrawerContent()}
-      </Drawer>
+      </Drawer>}
     </DashboardSidebarContext.Provider>
   );
 }

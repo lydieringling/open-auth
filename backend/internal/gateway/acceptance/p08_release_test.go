@@ -76,6 +76,7 @@ func TestP08Baseline11UpgradeRollback(t *testing.T) {
 	copyP06Database(t, business, businessBackup)
 
 	applyMigration(t, db, p08Migration)
+	applyMigration(t, db, subjectAvatarMigration)
 	upgrade := filepath.Join("..", "..", "..", "appdirectory", "upgrade-p08.sql")
 	installP07BusinessSQL(t, business, upgrade)
 	installP07BusinessSQL(t, business, upgrade)
@@ -123,7 +124,8 @@ func TestP08Baseline11UpgradeRollback(t *testing.T) {
 	stopNew()
 	restoreHTTP()
 	applyMigration(t, db, p08Migration)
-	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 12 ||
+	applyMigration(t, db, subjectAvatarMigration)
+	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 13 ||
 		count(t, db, "SELECT COUNT(*) FROM account WHERE id=? AND hire_date='2011-08-10'", regular.id[:]) != 1 {
 		t.Fatal("resuming migration overwrote a custom hire date or changed the baseline")
 	}

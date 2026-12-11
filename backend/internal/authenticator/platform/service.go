@@ -34,11 +34,12 @@ func (p *Service) AuditResponse(ctx context.Context, action string, status int, 
 
 func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.PayloadCipher, settings config.Settings, clientSecret string, avatars *profile.Avatars) *Service {
 	operations := &operation.Store{DB: db}
+	profiles := profile.New(db, avatars, operations)
 	return &Service{
 		db: db, engine: e, keys: keys, cipher: cipher, Operations: operations,
 		Sessions:     session.New(db, e, keys, cipher, settings, clientSecret),
 		Credentials:  credential.New(db, e, keys, cipher, operations, settings.SMTP.ActionOrigin),
-		Applications: application.New(db, e, keys, cipher, operations, settings.Environment != "production"),
-		Profiles:     profile.New(db, avatars, operations),
+		Applications: application.New(db, e, keys, cipher, operations, profiles, settings.Environment != "production"),
+		Profiles:     profiles,
 	}
 }

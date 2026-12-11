@@ -19,11 +19,12 @@ func (g routes) messageRoutes(register registerRoute, path string, self bool) {
 	register("GET "+path, g.authenticated(false, self, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		q := r.URL.Query()
 		unread := q.Get("unread")
-		if !httpx.ValidForm(q, "cursor", "unread") || (unread != "" && unread != "true") {
+		kind := q.Get("kind")
+		if !httpx.ValidForm(q, "cursor", "unread", "kind") || (unread != "" && unread != "true") || (kind == "" && q.Has("kind")) {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		page, err := p.Messages(r.Context(), a, q.Get("cursor"), unread == "true")
+		page, err := p.Messages(r.Context(), a, q.Get("cursor"), unread == "true", kind)
 		reply(w, page, err, http.StatusOK)
 	}))
 	register("GET "+path+"/unread", g.authenticated(false, self, func(w http.ResponseWriter, r *http.Request, a session.Actor) {

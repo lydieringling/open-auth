@@ -17,7 +17,8 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 	startLogin := func(w http.ResponseWriter, r *http.Request) {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		returnPath := query.Get("return")
-		if err != nil || !httpx.ValidForm(query, "return") || (query.Has("return") && !webui.ValidReturnPath(returnPath)) {
+		if err != nil || !httpx.ValidForm(query, "return", "reauth") || (query.Has("return") && !webui.ValidReturnPath(returnPath)) ||
+			(query.Has("reauth") && query.Get("reauth") != "true") {
 			httpx.Error(w, http.StatusBadRequest, "INVALID_RETURN_PATH")
 			return
 		}
@@ -29,7 +30,7 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 		g.cookies.Set(w, "platform_flow", flow.Cookie, 600, true)
 		q := url.Values{"client_id": {s.OIDC.PlatformClientID}, "redirect_uri": {s.OIDC.PlatformRedirect}, "response_type": {"code"},
 			"scope": {"openid"}, "state": {flow.State}, "nonce": {flow.Nonce}, "code_challenge": {flow.Challenge}, "code_challenge_method": {"S256"}}
-		if r.URL.Path == "/login" {
+		if r.URL.Path == "/login" || query.Get("reauth") == "true" {
 			q.Set("prompt", "login")
 		}
 		http.Redirect(w, r, g.protocol.Prefix+"/oidc/authorize?"+q.Encode(), http.StatusSeeOther)
@@ -66,10 +67,10 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 		g.cookies.Set(w, "csrf", session.CSRF, age, false)
 		destination := flow.ReturnPath
 		if destination == "" {
-			destination = "/account"
+			destination = session.DefaultPath
 		}
-		if session.CrossBase && (flow.ReturnPath == "" || !webui.CrossBaseReturnPath(destination)) {
-			destination = "/account/applications"
+		if session.CrossBase && !webui.CrossBaseReturnPath(destination) {
+			destination = "/account/applications?notice=restricted"
 		}
 		http.Redirect(w, r, destination, http.StatusSeeOther)
 	})

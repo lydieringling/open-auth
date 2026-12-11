@@ -17,7 +17,7 @@ OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和�
 ./scripts/dev/start.ps1
 ```
 
-setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。start 用同一文件构建并启动应用。当前网关对应基线 12，已有基线 11 开发库使用 022 升级。 [日常启动说明](deploy/development.md) · [数据库基线和切换](schemas/README.md#p-08-配套发布与回退) · [配置示例](.env.example)
+setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。start 用同一文件构建并启动应用。当前网关对应基线 13，已有基线 12 开发库执行 023，基线 11 先执行 022。 [日常启动说明](deploy/development.md) · [数据库基线和切换](schemas/README.md#业务展示字段升级) · [配置示例](.env.example)
 
 在配置的浏览器地址下打开 `/login` 可重新输入账号和密码。 [本地登录与排查](deploy/development.md#本地登录与排查)
 

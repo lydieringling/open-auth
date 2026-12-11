@@ -20,6 +20,7 @@ import OperationContent from '../../components/common/OperationContent';
 import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
+import { userColumn } from '../../components/common/UserAvatar';
 import Field from '../../components/forms/Field';
 import { NoteField, option } from '../../components/forms/managementFields';
 import MutationForm, { text } from '../../components/forms/MutationForm';
@@ -242,7 +243,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
       <RecordsGrid rows={accounts.data?.data ?? empty} loading={accounts.loading} error={accounts.error} onRefresh={accounts.reload}
         hideFooter initialState={hiddenIdentifiers} paginationModel={{ page: 0, pageSize: 50 }} rowPath={(row) => path + '/' + row.id}
         columns={[
-          { field: 'display_name', headerName: t('organizations.columns.member'), flex: 1, minWidth: 130 },
+          userColumn<Member>(t(global ? 'organizations.columns.user' : 'organizations.columns.member')),
           { field: 'state', headerName: t('fields.state'), minWidth: 118, renderCell: ({ row }) => (
             <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', height: '100%' }}>
               <StatusChip state={row.state} />{row.frozen && <StatusChip state="frozen" />}

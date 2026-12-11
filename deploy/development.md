@@ -15,7 +15,7 @@
 
 浏览器地址以 `OPEN_AUTH_OIDC_ISSUER` 配置的 origin 为准。默认打开 [OpenAuth 登录页](http://localhost:8080/login)。若本地配置为 `http://localhost:8088`，则打开 [8088 登录页](http://localhost:8088/login)。使用普通账号或系统管理员账号进入控制台。系统管理员的登录名和密码分别来自 `OPEN_AUTH_ADMIN_LOGIN` 和 `OPEN_AUTH_ADMIN_PASSWORD`。
 
-直接访问 `/login` 会发起新的登录事务并要求输入凭据。首页的「登录」按钮使用 `/platform/login`，可复用有效 SSO。跨基地账号登录后进入「我的应用」，可从该页访问本人资料。公开说明位于系统手册。
+直接访问 `/login` 会发起新的登录事务并要求输入凭据。首页的「登录」按钮使用 `/platform/login`，可复用有效 SSO。默认按角色进入个人中心、组织工作台、系统概览或跨基地应用页。资料和安全区可使用 `/account?view=profile` 与 `/account?view=security` 直达。公开说明位于系统手册。
 
 如果停留在显示 `INVALID_OR_EXPIRED` 的回调地址，重新打开 `/login`。回调使用一次性事务，刷新旧地址会再次提交同一事务。该错误也可能由签发检查拒绝触发。排查时可用响应中的 `request_id` 对照审计记录，区分授权码交换和签发结果。 [网关登录路由](../backend/internal/gateway/.docs/api/GA-01-入口路由.md#控制台页面和登录返回)
 
@@ -38,11 +38,41 @@ Docker Compose 使用显式环境文件。需要手工查看依赖状态时，�
 3. 基地管理员创建下级组织并登记任职。部门管理员可审批邮箱自助注册，普通成员可在个人中心提交加入、调动、退出或卸任申请。
 4. 系统管理员登记应用，基地管理员在「应用与授权」核对分发来源。验证两个应用的准入差异时，可用一个仅具工作组直属关系的账号，授予其中一个应用使用权。
 5. 在「系统管理」的全局账号页代建「跨基地账号」。当面激活后从平台登录，按基地筛选应用并更新本人资料。账号停用、冻结及重置由系统管理员办理。
-6. 以普通成员登录个人中心，从一条直属成员关系打开「查看成员」，核对展示名、可选邮箱和状态。
+6. 以普通成员登录个人中心，从一条直属成员关系打开「查看成员」，核对头像、显示名、可选邮箱和状态。
 
 自动化回归和一次性隔离实操见 [隔离测试](testing.md)。
 
-基线 10 的开发库先用旧网关核对登记，分类或注销非终态 `legacy` 登记，再执行 021。基线 11 停止网关和目录工作器并备份后执行 022，已有业务库应用对应目录升级。基线 12 就绪后，用与 `start.ps1` 相同的环境执行只读预检。 [P-08 配套发布](../schemas/README.md#p-08-配套发布与回退)
+### 升级到基线 13
+
+现有本地库先停网关和工作器并备份。确认 MySQL 基线为 12 后，从仓库根目录在开发 Compose 环境执行 [023](../schemas/mysql/023_subject_avatar.sql)。它只增加默认关闭的头像授权，不改变原有显示名和时区授权。新建库直接使用 `setup.ps1`。
+
+```powershell
+Import-Module ./scripts/dev/environment.psm1
+$envFile = Get-DevelopmentEnvPath ''
+$compose = Get-DevelopmentComposeArgs $envFile
+Invoke-WithDevelopmentEnvironment $envFile {
+    param($settings)
+    $mysql = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot --default-character-set=utf8mb4 "$@"'
+    Get-Content -LiteralPath ./schemas/mysql/023_subject_avatar.sql -Raw -Encoding utf8 |
+        & docker @compose exec -T mysql sh -c $mysql mysql $settings['OPEN_AUTH_DEV_DATABASE']
+    if ($LASTEXITCODE -ne 0) { throw 'MySQL migration 023 failed.' }
+}
+```
+
+P-09 首批基线 12 的实验记录仅用于对照。当前网关使用 [Go 图像依赖](../backend/go.mod) 中的 `golang.org/x/image` 生成缩略图。升级后在「应用登记 → 接入配置」按需授予或撤销头像读取权，写入 `sync_avatar`。省略字段时保留已有值。
+
+升级后可用以下命令检查 MySQL 基线并升级 [MongoDB 头像校验器并补齐名单缩略图](../schemas/mongo/README.md#名单头像升级)。在项目根目录使用同一份开发环境文件。新建库的 `setup.ps1` 已执行校验器升级。
+
+```powershell
+Import-Module ./scripts/dev/environment.psm1
+$envFile = Get-DevelopmentEnvPath ''
+./scripts/db/init-local.ps1 -EnvFile $envFile
+Invoke-WithDevelopmentEnvironment $envFile {
+    go -C backend run ./cmd/open-auth backfill-avatar-thumbnails -config ../config.toml
+}
+```
+
+基线 10 的开发库先用旧网关核对登记，分类或注销非终态 `legacy` 登记，再执行 021。基线 11 停止网关和目录工作器并备份后执行 022，已有业务库应用对应目录升级。基线 12 再执行 023。基线 13 就绪后，用与 `start.ps1` 相同的环境执行只读预检。 [P-08 配套发布](../schemas/README.md#p-08-配套发布与回退)
 
 ```powershell
 Import-Module ./scripts/dev/environment.psm1

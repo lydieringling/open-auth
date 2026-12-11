@@ -58,6 +58,7 @@ func (p *Service) SetRosterVisibility(ctx context.Context, a session.Actor, id u
 }
 
 type OpenRosterMember struct {
+	AvatarPreview
 	Display string `json:"display_name"`
 }
 
@@ -92,7 +93,8 @@ func (p *Service) OpenRoster(ctx context.Context, a session.Actor, id uuid.UUID,
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.account_id,a.display_name FROM membership m JOIN account a ON a.id=m.account_id
+	rows, err := tx.QueryContext(ctx, `SELECT m.account_id,a.display_name,v.blob_id FROM membership m JOIN account a ON a.id=m.account_id
+		LEFT JOIN avatar v ON v.account_id=a.id
 		WHERE m.org_id=? AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6) AND m.account_id>?
 		ORDER BY m.account_id LIMIT ?`, id[:], anchor.After[:], pageSize+1)
 	if err != nil {
@@ -102,8 +104,7 @@ func (p *Service) OpenRoster(ctx context.Context, a session.Actor, id uuid.UUID,
 	out.Data = []OpenRosterMember{}
 	for rows.Next() {
 		var member OpenRosterMember
-		var account uuid.UUID
-		if err := rows.Scan(&account, &member.Display); err != nil {
+		if err := rows.Scan(&member.avatarAccount, &member.Display, &member.avatarBlob); err != nil {
 			return out, err
 		}
 		if len(out.Data) == pageSize {
@@ -113,7 +114,7 @@ func (p *Service) OpenRoster(ctx context.Context, a session.Actor, id uuid.UUID,
 			}
 			break
 		}
-		anchor.After = account
+		anchor.After = member.avatarAccount
 		out.Data = append(out.Data, member)
 	}
 	rows.Close()
@@ -123,5 +124,9 @@ func (p *Service) OpenRoster(ctx context.Context, a session.Actor, id uuid.UUID,
 	if err := dbx.AuditRead(ctx, tx, a.ID, id, a.ID, uuid.Nil, "open_roster_query"); err != nil {
 		return out, err
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return out, err
+	}
+	p.loadAvatars(ctx, len(out.Data), func(i int) *AvatarPreview { return &out.Data[i].AvatarPreview })
+	return out, nil
 }

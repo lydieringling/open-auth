@@ -8,7 +8,14 @@
 
 1. 在目标 MongoDB 库首次执行 [001_avatar.js](001_avatar.js)。升级时确认已有 `avatar_blob` 集合和校验规则。
 2. 从正确的 MySQL 得到 `SELECT BIN_TO_UUID(dataset_id) FROM avatar_storage_owner WHERE singleton=1` 的值。在同一个 `mongosh` 脚本中声明 `const avatarDatasetId = '该 UUID'` 后执行 [002_avatar_storage_owner.js](002_avatar_storage_owner.js)。核对两端归属值一致。脚本可重跑，既有配对冲突会拒绝更新。
-3. MySQL 运行账号对 `avatar_storage_owner` 只读。MongoDB 运行账号可读 `avatar_storage_owner` 并读取、插入和清理 `avatar_blob`。跨环境复制或恢复时先核对配对和引用，再开放头像写入及清理。
+3. 配对后在目标库执行 [003_avatar_thumbnail.js](003_avatar_thumbnail.js)，为 `avatar_blob` 允许可选的 `thumbnail_jpeg`，上限 3072 字节。脚本可重复执行。已有 002 的库可直接执行 003。本地 `init-local.ps1` 已串接这一步。缩略图与应用主体查询共用。MySQL 基线 13 单独管理应用的头像授权。
+4. MySQL 运行账号对 `avatar_storage_owner` 只读。MongoDB 运行账号可读 `avatar_storage_owner` 并读取、插入和清理 `avatar_blob`。跨环境复制或恢复时先核对配对和引用，再开放头像写入及清理。
+
+## 名单头像升级
+
+新上传在同一次解码中居中裁剪为正方形，透明部分铺白底，最长边 56px，JPEG 副本与原图一起写入。旧校验器拒绝新字段时重试仅写原图。查名单先完成 MySQL 授权和审计，再按本页当前引用一次批读 MongoDB，只投影对象 ID、账号 ID 和缩略图。省略无图、超限、归属不符或不可读取的项，前端显示首字。列表请求不读取原图。
+
+存量库可在 003 执行后，用有权读取 MySQL 引用并更新 MongoDB 头像集合的迁移身份运行 `open-auth backfill-avatar-thumbnails -config config.toml`。命令先核对两库配对，仅为当前仍有引用且带本数据集标记的对象补齐副本，跳过已有副本和未标记的历史对象。运行中断后可重跑。原图、MySQL 引用与资料版本保持不变。回退旧网关时可保留 003 和副本，旧版忽略新增字段。
 
 ## 可见性与恢复
 

@@ -1,11 +1,12 @@
 export const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
 
-export interface Relation { id: string; organization_id: string; name: string; ancestor_path: string }
+export interface Relation { id: string; organization_id: string; name: string; ancestor_path: string; kind?: string }
 export interface Person { id: string; display_name: string; login_name: string; state: string; frozen: boolean; version: string }
 export interface Me extends Person {
   email: string; phone: string; system_admin: boolean; base_id: string; navigation_scope: string;
   login_alias: string; kind: AccountKind; time_zone: string;
   duties: Relation[]; memberships: Relation[];
+  session_expires_at?: string; session_authenticated_at?: string;
 }
 export interface Organization { id: string; parent_id: string; name: string; kind: string; state: string; version: string }
 export interface OrganizationDetail extends Organization {
@@ -16,19 +17,21 @@ export interface DirectoryNode extends Organization { has_children: boolean; ros
 export interface OrganizationCandidate { id: string; name: string; ancestor_path: string; ambiguous: boolean }
 export interface CursorPage<T> { data: T[]; next_cursor?: string }
 export type DirectoryPage = CursorPage<DirectoryNode>;
-export interface DutySummary { id: string; display_name: string }
+export interface DutySummary { id: string; display_name: string; avatar_thumbnail?: string }
 export type AccountKind = 'standard' | 'cross_base';
 export interface Member extends Person {
+  avatar_thumbnail?: string;
   membership_id: string; kind?: AccountKind; login_alias?: string; phone?: string; email?: string;
   in_roster: boolean; position_name?: string;
   hire_date: string | null; hire_date_exempt: boolean;
 }
 export interface MemberDetail extends Member { base_id: string; can_manage: boolean; activation_channel?: 'email' | 'in_person' }
 export interface PendingActivation extends Person {
+  avatar_thumbnail?: string;
   kind: AccountKind; activation_state: string; channel?: string;
   mail_state?: 'pending' | 'sent' | 'cancelled' | 'failed'; action_expires_at?: string;
 }
-export interface RosterMember { id: string; display_name: string; email: string; state: string }
+export interface RosterMember { id: string; display_name: string; avatar_thumbnail?: string; email: string; state: string }
 export interface RosterPage { data: RosterMember[]; next_cursor?: string }
 export interface PositionEntry { id: string; code: string; name: string; enabled: boolean; version: string }
 export interface PositionCatalog { entries: PositionEntry[]; can_edit: boolean }
@@ -45,17 +48,28 @@ export interface RosterRelationship {
   revisions: MembershipRevision[]; positions: PositionHistory[];
 }
 export interface Approval {
+  avatar_thumbnail?: string;
   id: string; kind: string; state: string; organization: string; applicant: string; reason: string;
   version: string; side: string; step_org_id: string; can_accept: boolean; can_withdraw: boolean;
   can_decide: boolean; decision?: string; candidate_accepted_at?: string;
   steps?: { side: string; organization: string; decision?: string; decided_at?: string }[];
+  created_at?: string; expires_at?: string; updated_at?: string; decided_at?: string;
+  is_applicant?: boolean; applicant_login_name?: string;
+  steps_scope?: 'request' | 'workspace';
+  pending_sides?: string[];
+  impact?: {
+    old_organization?: string; old_membership_id?: string; duty_id?: string;
+    retained_memberships?: { id: string; organization: string }[];
+    retained_duties?: { id: string; organization: string }[];
+    retained_truncated?: boolean; bootstrap_membership?: boolean;
+  };
 }
 export interface Application {
   id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string;
   base_name: string;
   version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
   launch_uri?: string;
-  sync_display_name: boolean; sync_time_zone: boolean; credential_version: string; oidc_secret_version: string;
+  sync_display_name: boolean; sync_avatar?: boolean; sync_time_zone: boolean; credential_version: string; oidc_secret_version: string;
 }
 export interface Source {
   id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string;
@@ -65,6 +79,7 @@ export interface PersonalApplication {
   id: string; name: string; state: string; available: boolean; base_member: boolean; base_duty: boolean;
   base_id: string; base_name: string;
   quick_login: boolean;
+  unavailable_reason?: string; has_logo?: boolean; branding_version?: string;
   sources: { id: string; kind: string; organization: string }[];
 }
 export interface Result {

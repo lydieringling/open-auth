@@ -1,24 +1,14 @@
-import { useRef, useState } from 'react';
-import Alert from '@mui/material/Alert';
+import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import List from '@mui/material/List';
-import ListItem from '@mui/material/ListItem';
-import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useSearchParams } from 'react-router';
-import { EMPTY_ID, type DirectoryNode, type Profile, type Relation, type RosterPage } from '../../api/management';
-import { memberAuditPath, messagePath } from '../../api/messages';
+import { memberAuditPath } from '../../api/messages';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
-import { Resource } from '../../components/common/Feedback';
+import { ApiError } from '../../api/client';
+import { Failure, LoadingSkeleton } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
@@ -27,159 +17,93 @@ import MutationForm, { text } from '../../components/forms/MutationForm';
 import LoginAliasForm from '../../components/forms/LoginAliasForm';
 import OrganizationSelect, { organizationCandidates, relationLabel } from '../../components/forms/OrganizationSelect';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
-import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
-import ProfileSection from './ProfileSection';
+import AccountOverview from './AccountOverview';
 import Messages from './Messages';
+import ProfileSection from './ProfileSection';
+import { completeGuideStep } from './personalPreferences';
 
 export default function Account() {
-  const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
-  const { me, reload: reloadSession } = useSession();
-  const notifications = useNotifications();
-  const title = t('navigation:pages.profile');
-  const restricted = me.kind === 'cross_base';
+  const { t } = useTranslation('navigation');
+  const { me } = useSession();
   const [params] = useSearchParams();
   const section = params.get('section');
-  const profile = useResource<Profile>('/profile');
-  const base = useResource<DirectoryNode[]>(me.base_id === EMPTY_ID ? null : '/management/directory/' + me.base_id + '/path');
-  const refresh = () => { profile.reload(); base.reload(); reloadSession(); };
 
   if (section === 'audit') return <Navigate to={memberAuditPath(params.get('record') ?? undefined)} replace />;
-  if (restricted && section === 'messages') {
-    return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account') }, { title }]} back={{ to: '/account' }}>
+  if (me.kind === 'cross_base' && section === 'messages') {
+    const title = t('pages.messages');
+    return <PageContainer title={title} breadcrumbs={[{ title: t('pages.account'), path: '/account' }, { title }]} back={{ to: '/account' }}>
       <Messages embedded />
     </PageContainer>;
   }
-
-  return (
-    <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account') }, { title }]} onRefresh={refresh}>
-      <Box sx={{ display: 'grid', alignItems: 'start', gap: 2, gridTemplateColumns: {
-        xs: 'minmax(0, 1fr)', lg: me.system_admin || restricted ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 2fr)',
-      } }}>
-        <Stack spacing={2}>
-          <Section title={t('account.profile')} action={<Stack direction="row" spacing={0.5}>
-            <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
-          </Stack>}>
-            <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
-            {me.system_admin && <Typography>{t('common:fields.loginAlias')} · {me.login_alias || '—'}</Typography>}
-            <Resource query={profile} loadingShape="fields">{(data) => <>
-              <Typography>{t('hireDate.label')} · {data.hire_date ?? t('hireDate.empty')}</Typography>
-              <ProfileSection key={JSON.stringify([data.display_name, data.phone, data.time_zone])}
-                profile={data} refreshing={profile.loading} reloadProfile={profile.reload} />
-            </>}
-            </Resource>
-            {restricted && <Button component={Link} to={messagePath(true)} variant="outlined" sx={{ alignSelf: 'flex-start' }}>
-              {t('navigation:pages.messages')}
-            </Button>}
-          </Section>
-          {!restricted && <Section title={t('account.security')}>
-            <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
-            {!me.system_admin && (
-              <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
-                <Button component={Link} to="/credentials/password" variant="outlined">{t('auth:credentials.changePassword.title')}</Button>
-                <Button component={Link} to="/credentials/email" variant="outlined">{t('auth:credentials.manageEmail.title')}</Button>
-              </Stack>
-            )}
-          </Section>}
-          {!me.system_admin && <Section title={t('common:fields.loginAlias')}>
-            <Box sx={{ maxWidth: '40rem' }}>
-              <LoginAliasForm key={me.version} endpoint="/credentials/login-alias" alias={me.login_alias} version={me.version}
-                lookupReceipt={!restricted} onConflict={refresh}
-                onSuccess={() => { refresh(); notifications.show(t('account.aliasSaved'), { severity: 'success', autoHideDuration: 3000 }); }} />
-            </Box>
-          </Section>}
-        </Stack>
-        {!me.system_admin && !restricted && (
-          <Stack spacing={2}>
-            <Section title={t('workspace.base')}>
-              {me.base_id === EMPTY_ID ? <Typography>{t('workspace.noBase')}</Typography> : (
-                <Resource query={base}>{(path) => <Button component={Link} to={'/account/organizations/' + me.base_id}
-                  sx={{ alignSelf: 'flex-start' }}>{path[0]?.name ?? me.base_id}</Button>}</Resource>
-              )}
-            </Section>
-            <Section title={t('workspace.membershipSummary')}>
-              <Relations relations={me.memberships} showRoster />
-            </Section>
-            <Section title={t('workspace.dutySummary')}>
-              <Relations relations={me.duties} />
-            </Section>
-            <Button component={Link} to="/account/requests" variant="outlined" sx={{ alignSelf: 'flex-start' }}>
-              {t('navigation:pages.personalRequests')}
-            </Button>
-          </Stack>
-        )}
-      </Box>
-    </PageContainer>
-  );
+  if (params.get('view') === 'profile') return <ProfileView />;
+  if (params.get('view') === 'security' && me.kind !== 'cross_base') return <SecurityView />;
+  return <AccountOverview />;
 }
 
-function Relations({ relations, showRoster }: { relations: Relation[]; showRoster?: boolean }) {
-  const { t } = useTranslation('management');
-  if (!relations.length) return <Typography>{t(showRoster ? 'workspace.noMemberships' : 'workspace.noDuties')}</Typography>;
-  return (
-    <List disablePadding dense>
-      {relations.map((relation) => (
-        <ListItem key={relation.id} disableGutters divider sx={{ flexWrap: 'wrap', gap: 1 }}>
-          <ListItemText primary={relation.name} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
-          <Button component={Link} to={'/account/organizations/' + relation.organization_id} size="small">{t('workspace.openTree')}</Button>
-          {showRoster && <Button component={Link} size="small" to={'/account/organizations/' + relation.organization_id + '/members'}
-            aria-label={t('account.roster.title', { organization: relation.name })}>{t('account.roster.open')}</Button>}
-        </ListItem>
-      ))}
-    </List>
-  );
+function ProfileView() {
+  const { t } = useTranslation(['management', 'navigation', 'common']);
+  const { me, profile, reload: reloadSession } = useSession();
+  // The protected outlet is keyed by navigation_scope. Never persist drafts across sessions.
+  const [previous, setPrevious] = useState(profile.data);
+  const recoverable = !(profile.error instanceof ApiError) || profile.error.status >= 500;
+  const data = profile.data ?? (recoverable ? previous : undefined);
+  if (data !== previous) setPrevious(data);
+  const profileReady = Boolean(profile.data);
+  useEffect(() => {
+    if (profileReady) completeGuideStep(me.id, 'profile');
+  }, [me.id, profileReady]);
+
+  const title = t('navigation:pages.profile');
+  const refresh = () => { profile.reload(); reloadSession(); };
+  return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]}
+    onRefresh={refresh}>
+    <Section title={t('account.identity')} action={<Stack direction="row" spacing={0.5}>
+      <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
+    </Stack>}>
+      <Typography sx={{ overflowWrap: 'anywhere' }}>{t('account.loginName', { loginName: me.login_name })}</Typography>
+      {profile.error !== undefined && <Failure error={profile.error} retry={profile.reload} />}
+      {!data && profile.loading && <LoadingSkeleton shape="fields" />}
+      {data && <>
+        <Typography>{t('hireDate.label')} · {data.hire_date ?? t('hireDate.empty')}</Typography>
+        <ProfileSection profile={data} refreshing={profile.loading || Boolean(profile.error)} reloadProfile={profile.reload} />
+      </>}
+    </Section>
+    {me.kind === 'cross_base' && <SelfAlias />}
+  </PageContainer>;
 }
 
-export function OrganizationRoster({ organization }: { organization: string }) {
+function SecurityView() {
+  const { t } = useTranslation(['management', 'navigation', 'auth', 'common']);
+  const { me, reload } = useSession();
+  const title = t('account.security');
+  return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]} onRefresh={reload}>
+    <Section title={t('common:fields.verifiedEmail')}>
+      <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
+      {!me.system_admin && <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <Button component={Link} to="/credentials/password" variant="outlined">{t('auth:credentials.changePassword.title')}</Button>
+        <Button component={Link} to="/credentials/email" variant="outlined">{t('auth:credentials.manageEmail.title')}</Button>
+      </Stack>}
+    </Section>
+    {me.system_admin ? <Section title={t('common:fields.loginAlias')}>
+      <Typography sx={{ overflowWrap: 'anywhere' }}>{me.login_alias || '—'}</Typography>
+      <Typography variant="body2" color="text.secondary">{t('auth:session.deployedCredentialsHint')}</Typography>
+    </Section> : <SelfAlias />}
+  </PageContainer>;
+}
+
+function SelfAlias() {
   const { t } = useTranslation(['management', 'common']);
-  const listRegion = useRef<HTMLDivElement>(null);
-  const [cursors, setCursors] = useState(['']);
-  const params = new URLSearchParams({ cursor: cursors.at(-1) ?? '' });
-  const query = useResource<RosterPage>('/management/me/organizations/' + organization + '/members?' + params);
-
-  return (
-      <Stack ref={listRegion} tabIndex={-1} spacing={1}>
-        <Resource query={query} loadingShape="fields">
-          {(page) => page.data.length ? (
-            <TableContainer sx={{ maxHeight: 'min(55dvh, 28rem)' }}>
-              <Table size="small" stickyHeader sx={{ tableLayout: 'fixed', '& th, & td': { px: { xs: 0.75, sm: 1.25 }, overflowWrap: 'anywhere' } }}>
-                <TableHead>
-                  <TableRow>
-                    <TableCell scope="col" sx={{ width: '34%' }}>{t('common:fields.displayName')}</TableCell>
-                    <TableCell scope="col">{t('account.roster.verifiedEmail')}</TableCell>
-                    <TableCell scope="col" align="right" sx={{ width: '5.25rem' }}>{t('fields.state')}</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {page.data.map((member) => <TableRow key={member.id}>
-                    <TableCell component="th" scope="row">{member.display_name}</TableCell>
-                    <TableCell>{member.email || '—'}</TableCell>
-                    <TableCell align="right"><StatusChip state={member.state} /></TableCell>
-                  </TableRow>)}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          ) : <Alert severity="info">{t('account.roster.empty')}</Alert>}
-        </Resource>
-        {(cursors.length > 1 || query.data?.next_cursor) && (
-          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            <Button disabled={cursors.length === 1 || query.loading}
-              onClick={() => {
-                listRegion.current?.focus({ preventScroll: true });
-                setCursors((values) => values.slice(0, -1));
-              }}>{t('common:actions.previousPage')}</Button>
-            <Button disabled={!query.data?.next_cursor || query.loading} onClick={() => {
-              const cursor = query.data?.next_cursor;
-              if (cursor) {
-                listRegion.current?.focus({ preventScroll: true });
-                setCursors((values) => [...values, cursor]);
-              }
-            }}>{t('common:actions.nextPage')}</Button>
-          </Stack>
-        )}
-      </Stack>
-  );
+  const { me, reload } = useSession();
+  const notifications = useNotifications();
+  return <Section title={t('common:fields.loginAlias')}>
+    <Box sx={{ maxWidth: '40rem' }}>
+      <LoginAliasForm key={me.version} endpoint="/credentials/login-alias" alias={me.login_alias} version={me.version} guardUnsaved
+        lookupReceipt={me.kind !== 'cross_base'} onConflict={reload}
+        onSuccess={() => { reload(); notifications.show(t('account.aliasSaved'), { severity: 'success', autoHideDuration: 3000 }); }} />
+    </Box>
+  </Section>;
 }
 
 export function MembershipRequest({ onSuccess }: { onSuccess: (id: string) => void }) {

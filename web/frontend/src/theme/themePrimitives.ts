@@ -27,7 +27,7 @@ declare module '@mui/material/styles' {
 }
 
 const defaultTheme = createTheme();
-const fontFamily = '"Noto Serif SC Variable", "Songti SC", SimSun, serif';
+const fontFamily = '"Noto Serif SC Variable", "Songti SC", SimSun, "Noto Serif CJK SC", Georgia, serif';
 
 const customShadows: Shadows = [...defaultTheme.shadows];
 
@@ -107,7 +107,7 @@ export const getDesignTokens = (mode: PaletteMode) => {
       mode,
       primary: {
         light: brand[200],
-        main: brand[400],
+        main: brand[700],
         dark: brand[700],
         contrastText: brand[50],
         ...(mode === 'dark' && {
@@ -244,7 +244,7 @@ export const colorSchemes = {
     palette: {
       primary: {
         light: brand[200],
-        main: brand[400],
+        main: brand[700],
         dark: brand[700],
         contrastText: brand[50],
       },

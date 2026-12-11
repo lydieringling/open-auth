@@ -3,19 +3,25 @@ import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import type { Theme } from '@mui/material/styles';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { ApiError } from '../../api/client';
 import { scoped, type AuditEntry, type Result } from '../../api/management';
 import { memberAuditPath } from '../../api/messages';
 import { Failure, Resource } from '../../components/common/Feedback';
+import CursorControls from '../../components/common/CursorControls';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
 import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
+import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import { option } from '../../components/forms/managementFields';
@@ -24,13 +30,17 @@ import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
 import { useCSVDownload } from '../../hooks/useCSVDownload';
 import { useTextFilter } from '../../hooks/useTextFilter';
+import { useActivityActionLabel } from '../../i18n/useMessageLabel';
 import { useWorkspace } from '../../router/workspaceContext';
 import DateTimeField from '../../components/forms/DateTimeField';
-import { compareInstants, resolveLocalTime, type LocalTime } from '../../time/calendar';
+import { compareInstants, localTimeFor, resolveLocalTime, type LocalTime } from '../../time/calendar';
 import { useAccountTime } from '../../time/useAccountTime';
 import MemberAudit from './MemberAudit';
 
 const empty: AuditEntry[] = [];
+const day = 86_400_000;
+const auditGridPage = { pagination: { paginationModel: { page: 0, pageSize: 50 } } };
+const auditPageSizes = [50];
 
 function operationPath(listPath: string, id: string, task?: string) {
   return recordPath(listPath, { operation: id, ...(task && { task }) });
@@ -62,7 +72,7 @@ export default function Audit() {
   if (operation) {
     return <OperationDetail key={operation} id={operation.toLowerCase()} task={params.get('task')} listTitle={title} listPath={listPath} />;
   }
-  return <ManagementAudit listPath={listPath} title={title} />;
+  return <ManagementAudit key={listPath} listPath={listPath} title={title} />;
 }
 
 function AuditTabs({ listPath, personal = false }: { listPath: string; personal?: boolean }) {
@@ -80,13 +90,18 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
   const { zone, format } = useAccountTime();
   const { actingOrgId: organization } = useWorkspace();
   const navigate = useNavigate();
+  const actionLabel = useActivityActionLabel();
+  const compact = useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'));
   const [fromInput, setFrom] = useState<LocalTime>({ value: '' });
   const [toInput, setTo] = useState<LocalTime>({ value: '' });
   const [outcome, setOutcome] = useState('');
-  const action = useTextFilter();
+  const action = useTextFilter(96);
   const from = resolveLocalTime(fromInput, zone);
   const to = resolveLocalTime(toInput, zone);
-  const invalidTime = (fromInput.value !== '' && !from) || (toInput.value !== '' && !to);
+  const end = to ? Date.parse(to) : Date.now();
+  const duration = from ? end - Date.parse(from) : 30 * day;
+  const invalidRange = duration <= 0 || duration > 365 * day;
+  const invalidTime = invalidRange || (fromInput.value !== '' && !from) || (toInput.value !== '' && !to);
   const filters = {
     ...(from && { from }),
     ...(to && { to }),
@@ -95,10 +110,29 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
   };
   const csv = useCSVDownload();
   const query = useCursorPage<AuditEntry>(invalidTime ? null : scoped('audit', organization, filters));
+  const cursorExpired = query.error instanceof ApiError && query.error.status === 400 && query.first;
+  const filtered = Boolean(fromInput.value || toInput.value || action.field.value || outcome);
+  const canExport = !invalidTime && !action.pending && duration <= 30 * day;
+
+  function applyPreset(days: number) {
+    const until = Math.floor(Date.now() / 60_000) * 60_000;
+    setFrom(localTimeFor(new Date(until - days * day), zone));
+    setTo(localTimeFor(new Date(until), zone));
+  }
+
+  function download() {
+    if (!canExport) return;
+    const range = (from || new Date(end - 30 * day).toISOString()).slice(0, 10) + '_' + new Date(end).toISOString().slice(0, 10);
+    void csv.download((cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }),
+      `openauth-audit-${organization || 'system'}-${range}.csv`);
+  }
+
+  const outcomeChip = (value: AuditEntry['outcome']) => <StatusChip state={value} label={t(`audit.outcomes.${value}`)} />;
+  const rows = query.data?.data ?? empty;
 
   const columns = useMemo<GridColDef<AuditEntry>[]>(() => [
     { field: 'occurred_at', headerName: t('audit.time'), minWidth: 216, valueFormatter: format, sortComparator: compareInstants },
-    { field: 'action', headerName: t('audit.action'), minWidth: 190, flex: 1 },
+    { field: 'action', headerName: t('audit.action'), minWidth: 190, flex: 1, valueFormatter: (value: string) => actionLabel(value) },
     {
       field: 'outcome', headerName: t('audit.outcome'), minWidth: 95,
       valueFormatter: (outcome: AuditEntry['outcome']) => t(`audit.outcomes.${outcome}`),
@@ -107,15 +141,21 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
     { field: 'result_code', headerName: t('audit.resultCode'), minWidth: 160 },
     { field: 'actor_id', headerName: t('audit.actor'), minWidth: 170 },
     { field: 'subject_id', headerName: t('audit.subject'), minWidth: 170 },
+    { field: 'scope_org_id', headerName: t('audit.scope'), minWidth: 170 },
     recordActions<AuditEntry>(t('fields.actions'), ({ operation_id }) => operation_id ? [{
       id: 'operation', icon: <ReceiptLongOutlined />, label: t('audit.openOperation'), onClick: () => void navigate(operationPath(listPath, operation_id)),
     }] : [], 'operation'),
-  ], [listPath, navigate, t, format]);
+  ], [listPath, navigate, t, format, actionLabel]);
 
   return (
     <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={query.reload}>
       <AuditTabs listPath={listPath} />
       <Stack spacing={2} role="tabpanel" id="management-audit-panel" aria-labelledby="management-audit-tab">
+        <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
+          <Button variant="outlined" size="small" onClick={() => applyPreset(1)}>{t('audit.recent24Hours')}</Button>
+          <Button variant="outlined" size="small" onClick={() => applyPreset(7)}>{t('audit.recent7Days')}</Button>
+          <Button variant="outlined" size="small" onClick={() => applyPreset(30)}>{t('audit.recent30Days')}</Button>
+        </Stack>
         <Box sx={{
           display: 'grid',
           gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' },
@@ -130,16 +170,45 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
             {(['success', 'denied', 'error'] as const).map((value) => option(value, t(`audit.outcomes.${value}`)))}
           </Field>
         </Box>
-        {csv.error !== undefined && <Failure error={csv.error} />}
-        <RecordsGrid rows={query.data?.data ?? empty} columns={columns} loading={query.loading}
-          error={query.error} onRefresh={query.reload} rowPath={(row) => row.operation_id ? operationPath(listPath, row.operation_id) : undefined}
-          actions={<Button variant="outlined" disabled={invalidTime || csv.busy || action.pending} onClick={() => void csv.download(
-            (cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }), 'openauth-audit.csv',
-          )}>{t(csv.busy ? 'audit.exporting' : 'audit.exportRecords')}</Button>} />
-        <Stack direction="row" spacing={1}>
-          {query.first && <Button onClick={query.first}>{t('audit.first')}</Button>}
-          {query.next && <Button disabled={query.loading || action.pending} onClick={query.next}>{t('audit.next')}</Button>}
+        {invalidRange && <Alert severity="warning">{t('audit.rangeError')}</Alert>}
+        {filtered && <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', gap: 0.75 }}>
+          {Object.values({ ...(from && { from: format(from) }), ...(to && { to: format(to) }), ...(action.value && { action: actionLabel(action.value) }),
+            ...(outcome && { outcome: t(`audit.outcomes.${outcome as AuditEntry['outcome']}`) }) }).map((label, index) => <Chip key={index} size="small" label={label}
+            sx={{ minWidth: 0, maxWidth: '100%' }} />)}
+          <Button size="small" onClick={() => { setFrom({ value: '' }); setTo({ value: '' }); setOutcome(''); action.reset(); }}>{t('audit.clearFilters')}</Button>
+        </Stack>}
+        <Stack direction="row" useFlexGap sx={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+          {query.data && <Typography variant="body2" color="text.secondary" role="status">{t('audit.pageCount', { count: rows.length })}</Typography>}
+          <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', gap: 1, ml: 'auto' }}>
+            <Typography variant="caption" color="text.secondary">{t('audit.exportRange', {
+              range: from || to ? format(from ?? new Date(end - 30 * day).toISOString()) + ' — ' + format(new Date(end).toISOString()) : t('audit.recent30Days'),
+            })}</Typography>
+            <Button variant="outlined" disabled={!canExport || csv.busy} onClick={download}>
+              {t(csv.busy ? 'audit.exporting' : 'audit.exportRecords')}
+            </Button>
+          </Stack>
         </Stack>
+        {!invalidTime && !canExport && !action.pending && <Alert severity="info">{t('audit.exportRangeLimit')}</Alert>}
+        {csv.error !== undefined && <Failure error={csv.error} retry={canExport ? download : undefined} />}
+        {cursorExpired ? <Alert severity="warning" action={<Button color="inherit" onClick={query.first}>{t('organizationSource.rosterFirstPage')}</Button>}>
+          {t('workspace.cursorExpired')}
+        </Alert> : !invalidTime && (compact ? <Resource query={query}>{({ data }) => data.length ?
+          <Stack spacing={1}>{data.map((row) => <Section key={row.id} title={actionLabel(row.action)} action={outcomeChip(row.outcome)}>
+            <RecordFields fields={[
+              { label: t('audit.time'), value: format(row.occurred_at) },
+              { label: t('audit.actor'), value: row.actor_id },
+              { label: t('audit.subject'), value: row.subject_id },
+              { label: t('audit.scope'), value: row.scope_org_id },
+              ...(row.registration_id ? [{ label: t('audit.registration'), value: row.registration_id }] : []),
+              { label: t('audit.resultCode'), value: row.result_code },
+            ]} />
+            {row.operation_id && <Button component={Link} to={operationPath(listPath, row.operation_id)}
+              sx={{ alignSelf: 'start' }}>{t('audit.openOperation')}</Button>}
+          </Section>)}</Stack> : <Alert severity="info">{t('personalAudit.empty')}</Alert>}</Resource>
+          : <RecordsGrid rows={rows} columns={columns} loading={query.loading} error={query.error} onRefresh={query.reload}
+            initialState={auditGridPage} pageSizeOptions={auditPageSizes} hideFooterPagination
+            rowPath={(row) => row.operation_id ? operationPath(listPath, row.operation_id) : undefined} />)}
+        {!cursorExpired && <CursorControls {...query} loading={query.loading || action.pending} />}
       </Stack>
     </PageContainer>
   );

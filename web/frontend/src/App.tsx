@@ -1,6 +1,7 @@
 import { CacheProvider } from '@emotion/react';
 import createCache from '@emotion/cache';
 import CssBaseline from '@mui/material/CssBaseline';
+import GlobalStyles from '@mui/material/GlobalStyles';
 import { zhCN } from '@mui/material/locale';
 import { useTranslation } from 'react-i18next';
 import AppTheme from './theme/AppTheme';
@@ -37,6 +38,14 @@ export default function App() {
     <CacheProvider value={cache}>
       <AppTheme documentNode={themeDocument} locale={materialLocales[locale]}>
         <CssBaseline enableColorScheme />
+        <GlobalStyles styles={{
+          'button, input, textarea, select': { fontFamily: 'inherit' },
+          ':focus-visible': { outline: '2px solid var(--template-palette-primary-main)', outlineOffset: 2 },
+          '@media (prefers-reduced-motion: reduce)': {
+            '.MuiSkeleton-root, .MuiSkeleton-root::after': { animation: 'none' },
+            '*, *::before, *::after': { scrollBehavior: 'auto !important', transitionDuration: '0.01ms !important' },
+          },
+        }} />
         <NotificationsProvider>
           <DialogsProvider>
             <AppRoutes />

@@ -27,5 +27,7 @@ func Handler(settings config.Settings, e *engine.Service, gate *access.Gate, p *
 	public.RegisterIntegrationDocs(mux)
 	public.RegisterHealth(mux, budget, ready)
 	pages.Register(mux)
-	return httpx.WithClientIP(settings.HTTP.TrustedProxies, mux)
+	routes := pages.WithNotFoundPage(mux, "/assets", "/v1", "/v2", "/health", "/platform", "/oidc", "/.well-known",
+		protocol.Prefix+"/oidc", protocol.Prefix+"/.well-known")
+	return httpx.WithClientIP(settings.HTTP.TrustedProxies, routes)
 }

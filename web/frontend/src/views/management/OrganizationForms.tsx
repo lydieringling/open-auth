@@ -5,6 +5,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { EMPTY_ID, type DutySummary, type Member, type MemberDetail, type Organization, type Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
+import { UserName } from '../../components/common/UserAvatar';
 import Field, { PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
 import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
@@ -149,7 +150,7 @@ export function AssignMember({ member, ...callbacks }: FormCallbacks & { member:
   );
 }
 
-export function ChangeDuty({ org, duties, allowRemove, ...callbacks }: FormCallbacks & { org: string; duties: DutySummary[]; allowRemove: boolean }) {
+export function ChangeDuty({ org, duties, allowRemove, ...callbacks }: FormCallbacks & { org: string; duties: DutySummary[] | Member[]; allowRemove: boolean }) {
   const { t } = useTranslation('management');
   const { actingOrgId } = useWorkspace();
   return (
@@ -161,7 +162,9 @@ export function ChangeDuty({ org, duties, allowRemove, ...callbacks }: FormCallb
       <Field label={t('organizations.duty.candidate')} name="candidate" required={!allowRemove} />
       {allowRemove && <Field label={t('organizations.duty.remove')} name="duty" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
         {option('', t('organizations.duty.keepExisting'))}
-        {duties.map((duty) => option(duty.id, duty.display_name))}
+        {duties.map((duty) => 'membership_id' in duty
+          ? option(duty.membership_id, <UserName user={duty} noWrap />)
+          : option(duty.id, <UserName user={{ display_name: duty.display_name, avatar_thumbnail: duty.avatar_thumbnail }} noWrap />))}
       </Field>}
       <NoteField />
     </MutationForm>

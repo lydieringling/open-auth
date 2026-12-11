@@ -91,7 +91,13 @@ func (p *Service) MemberPage(ctx context.Context, a session.Actor, org uuid.UUID
 	if err := dbx.AuditRead(ctx, tx, a.ID, org, uuid.Nil, uuid.Nil, action); err != nil {
 		return page, err
 	}
-	return page, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return page, err
+	}
+	if !export {
+		p.memberAvatars(ctx, page.Data)
+	}
+	return page, nil
 }
 
 func (p *Service) parsePageCursor(scope, cursor string) (pageCursor, error) {
@@ -128,13 +134,13 @@ func (p *Service) sealPageCursor(scope string, anchor pageCursor) (string, error
 
 func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.UUID, filter MemberFilter, exact uuid.UUID, contacts bool) ([]Member, error) {
 	id := dbx.NullableID(exact)
-	projection := "'', '', ''"
+	projection := "'', '', '', NULL"
 	joins := `LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2`
 	if contacts {
-		projection = `COALESCE(i.name,''),COALESCE(a.phone,''),COALESCE(e.display_email,'')`
-		joins += ` LEFT JOIN email_claim e ON e.bound_account_id=a.id`
+		projection = `COALESCE(i.name,''),COALESCE(a.phone,''),COALESCE(e.display_email,''),v.blob_id`
+		joins += ` LEFT JOIN email_claim e ON e.bound_account_id=a.id LEFT JOIN avatar v ON v.account_id=a.id`
 	} else if exact != uuid.Nil && a.System && org == uuid.Nil {
-		projection = `IF(a.kind='cross_base',COALESCE(i.name,''),''),'',''`
+		projection = `IF(a.kind='cross_base',COALESCE(i.name,''),''),'','',NULL`
 	}
 	query := `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind,` + projection + `,
 		CAST(a.hire_date AS CHAR),` + account.HireDateExempt + `,
@@ -165,7 +171,7 @@ func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.U
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind, &m.Alias, &m.Phone, &m.Email,
+		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind, &m.Alias, &m.Phone, &m.Email, &m.avatarBlob,
 			&m.HireDate, &m.HireDateExempt, &m.InRoster, &m.Position); err != nil {
 			return nil, err
 		}
