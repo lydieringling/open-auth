@@ -25,6 +25,21 @@ import { useCursorPage } from '../../hooks/useCursorPage';
 
 type DisplayMember = Pick<RosterMember, 'display_name'> & Partial<RosterMember>;
 
+// Keep five complete rows visible even when long names or addresses wrap.
+function sizeRoster(box: HTMLDivElement | null) {
+  if (!box) return;
+  const rows = Array.from(box.querySelectorAll('thead tr, tbody tr:nth-child(-n+5)'));
+  const measure = () => {
+    const style = getComputedStyle(box);
+    const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    box.style.minHeight = Math.ceil(borders + rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0)) + 'px';
+  };
+  const resize = new ResizeObserver(measure);
+  rows.forEach(row => resize.observe(row));
+  measure();
+  return () => resize.disconnect();
+}
+
 export default function OrganizationRoster({ organization, open = false }: { organization: string; open?: boolean }) {
   const { t, i18n } = useTranslation(['management', 'common']);
   const [search, setSearch] = useState('');
@@ -52,10 +67,6 @@ export default function OrganizationRoster({ organization, open = false }: { org
     {t('organizationSource.rosterCursorExpired')}
   </Alert>;
 
-  const page = (change: () => void) => () => {
-    list.current?.focus({ preventScroll: true });
-    change();
-  };
   const language = i18n.resolvedLanguage ?? i18n.language;
   const needle = search.trim().toLocaleLowerCase(language);
   return <Stack ref={list} tabIndex={-1} spacing={1.5}>
@@ -75,7 +86,8 @@ export default function OrganizationRoster({ organization, open = false }: { org
           {t('account.roster.pageCount', { total: data.length, count: matches.length })}
         </Typography>
         {matches.length === 0 ? <Alert severity="info">{t(data.length ? 'account.roster.noMatch' : 'account.roster.empty')}</Alert> :
-          (compact || open ? <Stack component="ul" spacing={1} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+          (compact || open ? <Stack key={query.pageKey + needle} component="ul" spacing={1} sx={{ m: 0, p: 0, listStyle: 'none', maxHeight: 'min(55dvh, 28rem)', overflowY: 'auto',
+            borderBlock: '1px solid', borderColor: 'divider', py: 1, pr: 0.5 }}>
             {matches.map((member, index) => <Box key={member.id ?? index} component="li" sx={{
               p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1, overflowWrap: 'anywhere',
             }}>
@@ -85,12 +97,12 @@ export default function OrganizationRoster({ organization, open = false }: { org
               </Stack>
               {!open && <Typography variant="body2" color="text.secondary">{t('account.roster.verifiedEmail')} · {member.email || '—'}</Typography>}
             </Box>)}
-          </Stack> : <TableContainer sx={{ maxHeight: 'min(55dvh, 28rem)' }}>
+          </Stack> : <TableContainer key={query.pageKey + needle} ref={node => sizeRoster(node)} sx={{ maxHeight: 'min(55dvh, 28rem)', borderBlock: '1px solid', borderColor: 'divider' }}>
             <Table size="small" stickyHeader sx={{ tableLayout: 'fixed', '& th, & td': { px: 1.25, overflowWrap: 'anywhere' } }}>
               <TableHead><TableRow>
                 <TableCell scope="col" sx={{ width: '34%' }}>{t('organizations.columns.member')}</TableCell>
                 <TableCell scope="col">{t('account.roster.verifiedEmail')}</TableCell>
-                <TableCell scope="col" align="right" sx={{ width: '5.25rem' }}>{t('fields.state')}</TableCell>
+                <TableCell scope="col" align="right" sx={{ width: '9rem' }}>{t('fields.state')}</TableCell>
               </TableRow></TableHead>
               <TableBody>{matches.map((member) => <TableRow key={member.id}>
                 <TableCell component="th" scope="row"><UserName user={member} /></TableCell>
@@ -101,6 +113,6 @@ export default function OrganizationRoster({ organization, open = false }: { org
           </TableContainer>)}
       </>;
     }}</Resource>
-    <CursorControls loading={query.loading} previous={query.previous && page(query.previous)} next={query.next && page(query.next)} />
+    <CursorControls {...query} beforeChange={() => list.current?.focus({ preventScroll: true })} />
   </Stack>;
 }

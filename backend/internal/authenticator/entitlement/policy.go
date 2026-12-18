@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/delivery"
+	"open-auth/internal/authenticator/memberfeed"
 )
 
 const EffectiveSources = effectiveSourcesStart + "s.registration_id=?" + effectiveSourcesEnd
@@ -119,6 +120,11 @@ func Publish(ctx context.Context, tx *sql.Tx, operation, registration, account u
 	seq, err := delivery.Publish(ctx, tx, operation, registration, kind, payload, immediate && admitted)
 	if err != nil {
 		return err
+	}
+	if admitted {
+		if err := memberfeed.Refresh(ctx, tx, registration, account, allowed); err != nil {
+			return err
+		}
 	}
 	if immediate {
 		_, err = tx.ExecContext(ctx, "UPDATE app_subject SET instant_cutoff=? WHERE registration_id=? AND account_id=?", seq, registration[:], account[:])

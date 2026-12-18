@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 )
 
 const ReplayWindow = 7 * 24 * time.Hour
@@ -20,7 +21,6 @@ type Payload struct {
 	Cutoff      *uint64    `json:"instant_cutoff,string,omitempty"`
 	State       string     `json:"registration_state,omitempty"`
 	CloseAt     *time.Time `json:"close_at,omitempty"`
-	DisplayName string     `json:"display_name,omitempty"`
 }
 
 type Event struct {
@@ -65,6 +65,10 @@ func ReadProgress(ctx context.Context, tx *sql.Tx, reg uuid.UUID) (Progress, err
 }
 
 func Publish(ctx context.Context, tx *sql.Tx, op, reg uuid.UUID, kind string, payload Payload, instant bool) (uint64, error) {
+	var policy authenticator.SessionPolicy
+	if err := tx.QueryRowContext(ctx, "SELECT session_policy FROM app_registration WHERE id=?", reg[:]).Scan(&policy); err != nil {
+		return 0, err
+	}
 	p, err := ReadProgress(ctx, tx, reg)
 	if err != nil {
 		return 0, err
@@ -78,6 +82,11 @@ func Publish(ctx context.Context, tx *sql.Tx, op, reg uuid.UUID, kind string, pa
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE delivery_progress SET committed_seq=?,instant_cutoff=? WHERE registration_id=?", seq, p.Cutoff, reg[:]); err != nil {
 		return 0, err
+	}
+	// Autonomous registrations still need the platform's internal cutoffs for
+	// online authorization. They have no delivery subscriber.
+	if policy == authenticator.AutonomousSessions {
+		return seq, nil
 	}
 	safe, err := json.Marshal(payload)
 	if err != nil {

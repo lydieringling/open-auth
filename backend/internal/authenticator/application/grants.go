@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/google/uuid"
+	"open-auth/appdirectory"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/memberactivity"
@@ -33,17 +34,20 @@ func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.
 }
 
 type NewApplication struct {
-	Base        uuid.UUID `json:"base_id"`
-	Key         string    `json:"app_key"`
-	Name        string    `json:"name"`
-	Client      string    `json:"client_id"`
-	Audience    string    `json:"audience"`
-	Redirect    string    `json:"redirect_uri"`
-	LaunchURI   *string   `json:"launch_uri,omitempty"`
-	TTL         uint32    `json:"ttl_seconds"`
-	MappingMode string    `json:"mapping_mode"`
-	Reason      string    `json:"reason"`
+	Base          uuid.UUID                   `json:"base_id"`
+	Key           string                      `json:"app_key"`
+	Name          string                      `json:"name"`
+	Client        string                      `json:"client_id"`
+	Audience      string                      `json:"audience"`
+	Redirect      string                      `json:"redirect_uri"`
+	LaunchURI     *string                     `json:"launch_uri,omitempty"`
+	TTL           uint32                      `json:"ttl_seconds"`
+	MappingMode   string                      `json:"mapping_mode"`
+	SessionPolicy authenticator.SessionPolicy `json:"session_policy,omitzero"`
+	Reason        string                      `json:"reason"`
 }
+
+const autonomousCredentialMaxTTL = 30 * 24 * 60 * 60
 
 func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key string, in NewApplication) (operation.Result, error) {
 	dbx.RequestAudit(ctx).ScopeOrg = in.Base
@@ -57,6 +61,16 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		return operation.Result{}, engine.ErrInput
 	}
 	if !validMappingMode(in.MappingMode) {
+		return operation.Result{}, engine.ErrInput
+	}
+	policy := in.SessionPolicy.DefaultManaged()
+	switch policy {
+	case authenticator.ManagedSessions:
+	case authenticator.AutonomousSessions:
+		if in.MappingMode != appdirectory.PartialMapping || in.TTL > autonomousCredentialMaxTTL {
+			return operation.Result{}, engine.ErrInput
+		}
+	default:
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.Run(ctx, a.ID.String(), "register_application", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
@@ -74,8 +88,8 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		appSecret, oidcSecret := secret.Opaque(), secret.Opaque()
 		fp := p.keys.Make("application-credential", appSecret)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_registration (id,app_key,name,base_id,state,ttl_seconds,credential_version,credential_digest,
-			fingerprint_version,credential_expires_at,launch_uri) VALUES (?,?,?,?,'active',?,1,?,?,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)),?)`,
-			id[:], in.Key, in.Name, in.Base[:], in.TTL, fp.Digest[:], fp.Version, in.TTL, in.LaunchURI); err != nil {
+			fingerprint_version,credential_expires_at,launch_uri,session_policy) VALUES (?,?,?,?,'active',?,1,?,?,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)),?,?)`,
+			id[:], in.Key, in.Name, in.Base[:], in.TTL, fp.Digest[:], fp.Version, in.TTL, in.LaunchURI, policy); err != nil {
 			return operation.Result{}, err
 		}
 		if err := p.engine.ProvisionClient(ctx, tx, in.Client, in.Audience, in.Redirect, oidcSecret, id); err != nil {
@@ -84,14 +98,20 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		if _, err := tx.ExecContext(ctx, "INSERT INTO delivery_progress (registration_id,stream_epoch) VALUES (?,?)", id[:], stream[:]); err != nil {
 			return operation.Result{}, err
 		}
-		if err := initializeDirectory(ctx, tx, id, in.MappingMode); err != nil {
+		if err := initializeDirectory(ctx, tx, id, in.MappingMode, policy); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO grant_source (id,registration_id,holder_org_id,kind,granted_by,created_at)
 			VALUES (?,?,?,'root_distribution',?,UTC_TIMESTAMP(6))`, root[:], id[:], base.ID[:], a.ID[:]); err != nil {
 			return operation.Result{}, err
 		}
-		return operation.Result{ID: id, State: "active", OIDCSecret: oidcSecret, AppCredential: appSecret}, operation.Audit(ctx, tx, a.ID, base.ID, uuid.Nil, id, op, "register_application", in.Reason)
+		const action = "register_application"
+		if err := operation.Audit(ctx, tx, a.ID, base.ID, uuid.Nil, id, op, action, in.Reason); err != nil {
+			return operation.Result{}, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE audit_entry SET safe_details=JSON_SET(safe_details,'$.session_policy',?)
+			WHERE operation_id=? AND action=?`, policy, op[:], action)
+		return operation.Result{ID: id, State: "active", OIDCSecret: oidcSecret, AppCredential: appSecret}, err
 	})
 }
 

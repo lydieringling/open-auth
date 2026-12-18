@@ -21,12 +21,19 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 		limit := apps.Limit
 		if strings.HasPrefix(path, "/directory/") {
 			limit = apps.LimitDirectory
+		} else if strings.HasPrefix(path, "/members/") {
+			limit = apps.LimitMembers
 		}
 		mux.HandleFunc(method+" /v2/application"+path, httpx.WithRequest(budget, func(w http.ResponseWriter, r *http.Request) {
 			w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
 				return apps.AuditResponse(ctx, r.Pattern, status, code)
 			}, httpx.BusinessError)
-			if err := limit(r.Context(), httpx.Bearer(r)); err != nil {
+			requestLimit := limit
+			if (path == "/subjects/{sub}" && r.Header.Get("X-Member-Epoch") != "") ||
+				(path == "/status" && r.Header.Get("X-Member-Sync") == "1") {
+				requestLimit = apps.LimitMembers
+			}
+			if err := requestLimit(r.Context(), httpx.Bearer(r)); err != nil {
 				httpx.BusinessError(w, err)
 				return
 			}
@@ -45,7 +52,7 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 		reply(w, out, err)
 	})
 	register("GET", "/subjects/{sub}", func(w http.ResponseWriter, r *http.Request) {
-		out, err := apps.Subject(r.Context(), httpx.Bearer(r), r.PathValue("sub"))
+		out, err := apps.Subject(r.Context(), httpx.Bearer(r), r.PathValue("sub"), r.Header.Get("X-Member-Epoch"))
 		reply(w, out, err)
 	})
 	register("POST", "/events/pull", jsonCall(func(r *http.Request, in application.PullRequest) (any, error) {
@@ -96,6 +103,11 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 	}
 	register("PUT", "/branding/logo", writeLogo)
 	register("DELETE", "/branding/logo", writeLogo)
+	for _, action := range []string{"start", "subjects", "history", "pull", "ack"} {
+		register("POST", "/members/"+action, jsonCall(func(r *http.Request, in application.MemberRequest) (application.MemberPage, error) {
+			return apps.Members(r.Context(), httpx.Bearer(r), action, in)
+		}))
+	}
 	registerDirectory(register, apps)
 }
 
@@ -127,15 +139,16 @@ func jsonCall[I, O any](call func(*http.Request, I) (O, error)) http.HandlerFunc
 }
 func admit(gate *access.Gate, w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Token   string `json:"access_token"`
-		Seconds uint32 `json:"ttl_seconds"`
+		Token   string                      `json:"access_token"`
+		Seconds uint32                      `json:"ttl_seconds"`
+		Policy  authenticator.SessionPolicy `json:"session_policy"`
 	}
 	keys := r.Header.Values("Idempotency-Key")
 	if len(keys) != 1 || !httpx.ReadJSON(w, r, &request) {
 		httpx.Error(w, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}
-	result, err := gate.Admit(r.Context(), httpx.Bearer(r), request.Token, keys[0], request.Seconds)
+	result, err := gate.Admit(r.Context(), httpx.Bearer(r), request.Token, keys[0], request.Seconds, request.Policy)
 	switch {
 	case errors.Is(err, access.ErrAppCredential):
 		httpx.Error(w, http.StatusUnauthorized, "APP_CREDENTIAL_INVALID")

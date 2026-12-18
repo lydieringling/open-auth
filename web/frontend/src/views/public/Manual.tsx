@@ -9,8 +9,10 @@ import { getDocument } from '../../api/client';
 import { documents } from '../../api/integration';
 import PageContainer from '../../components/common/PageContainer';
 import { useResource } from '../../hooks/useResource';
-import manual from '../../i18n/zh-CN/manual.md?raw';
+import english from '../../i18n/en/manual.md?raw';
+import chinese from '../../i18n/zh-CN/manual.md?raw';
 import '../../theme/fonts/manual.css';
+import ManualSearch from './ManualSearch';
 import IntegrationDocument, { ManualMarkdown } from './IntegrationDocument';
 
 function Contents({ headings }: { headings: HTMLElement[] }) {
@@ -64,7 +66,8 @@ function Contents({ headings }: { headings: HTMLElement[] }) {
 }
 
 export default function Manual() {
-  const { t } = useTranslation(['public', 'navigation']);
+  const { t, i18n } = useTranslation(['public', 'navigation']);
+  const manual = i18n.resolvedLanguage === 'en' ? english : chinese;
   const title = t('navigation:pages.manual');
   const guide = useResource(documents.guide.path, getDocument);
   const protocol = useResource(documents.protocol.path, getDocument);
@@ -72,9 +75,10 @@ export default function Manual() {
   const [headings, setHeadings] = useState<HTMLElement[]>([]);
   useLayoutEffect(() => {
     setHeadings(Array.from(article.current!.querySelectorAll<HTMLElement>('h2[id], h3[id]')));
-  }, [guide.data, protocol.data]);
+  }, [guide.data, protocol.data, manual]);
 
-  return <PageContainer title={title} breadcrumbs={[{ title }]} description={t('manual.introduction')}
+  return <PageContainer title={title} titleTools={<ManualSearch article={article} headings={headings} />}
+    breadcrumbs={[{ title }]} description={t('manual.introduction')}
     onRefresh={() => { guide.reload(); protocol.reload(); }}>
     <Box sx={{
       display: 'grid', gap: { xs: 2, lg: 4 }, alignItems: 'start',

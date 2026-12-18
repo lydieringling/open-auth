@@ -1,3 +1,4 @@
+import Chip from '@mui/material/Chip';
 import { useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -45,22 +46,31 @@ const catalogPath = (org: string) => '/management/organizations/' + org + '/posi
 export function PositionDictionary({ base }: { base: string }) {
   const { t } = useTranslation('management');
   const query = useResource<PositionCatalog>(catalogPath(base));
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLowerCase();
+  const visible = query.data?.entries.filter(({ code, name }) =>
+    [code, name].some(value => value.toLowerCase().includes(needle))) ?? [];
   const [editing, setEditing] = useState<string>();
   const finish = () => { setEditing(undefined); query.reload(); };
   return <Section title={t('organizationSource.dictionary')}
     action={query.data?.can_edit && <Button onClick={() => setEditing(editing === 'new' ? undefined : 'new')}>{t('organizationSource.addPosition')}</Button>}>
     <Resource query={query} loadingShape="fields">{(catalog) => <>
+      <Field type="search" label={t('organizationSource.positionSearch')} value={search} onChange={event => setSearch(event.target.value)} />
       {editing === 'new' && <DictionaryForm path={catalogPath(base)} onSaved={finish} onConflict={query.reload} />}
-      {catalog.entries.length === 0 && !editing && <Alert severity="info">{t('organizationSource.emptyDictionary')}</Alert>}
-      {catalog.entries.map((position) => <Stack key={position.id} spacing={1} sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>
+      {!visible.length && <Alert severity="info">{t(needle ? 'organizationSource.noMatch' : 'organizationSource.emptyDictionary')}</Alert>}
+      <Stack sx={{ maxHeight: '52dvh', overflowY: 'auto' }} spacing={1}>
+      {visible.map((position) => <Stack key={position.id} spacing={1} sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-          <Typography sx={{ overflowWrap: 'anywhere' }}>{position.code} · {position.name} · {t(position.enabled ? 'organizationSource.enabled' : 'organizationSource.disabled')}</Typography>
+          <Typography sx={{ overflowWrap: 'anywhere', minWidth: 0, flex: 1 }}>{position.code} · {position.name}</Typography>
           {catalog.can_edit && <Button onClick={() => setEditing(editing === position.id ? undefined : position.id)}>
             {t(editing === position.id ? 'organizationSource.closeForm' : 'organizationSource.edit')}
           </Button>}
+          <Chip size="small" color={position.enabled ? 'success' : 'default'}
+            label={t(position.enabled ? 'organizationSource.enabled' : 'organizationSource.disabled')} />
         </Stack>
         {editing === position.id && <DictionaryForm key={position.version} path={catalogPath(base)} position={position} onSaved={finish} onConflict={query.reload} />}
       </Stack>)}
+      </Stack>
     </>}</Resource>
   </Section>;
 }

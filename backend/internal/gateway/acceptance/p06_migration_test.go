@@ -33,6 +33,14 @@ const p06DirectoryMigration = "020_application_directory.sql"
 
 func TestP06UpgradeFromBaseline8(t *testing.T) {
 	db := databaseAtBaseline(t, p06AliasMigration)
+	// The in-process gateway seeds the baseline 8 fixture through current
+	// v2 handlers. Give it the default policy column until the real upgrade.
+	sqlExec(t, db, `ALTER TABLE app_registration ADD COLUMN session_policy VARCHAR(16) NOT NULL DEFAULT 'managed',
+ ADD COLUMN sync_employee_number BOOLEAN DEFAULT FALSE, ADD COLUMN sync_avatar BOOLEAN DEFAULT FALSE,
+ ADD COLUMN sync_time_zone BOOLEAN DEFAULT FALSE`)
+	// A baseline 8 admission cannot have a subscriber. Supply an empty join
+	// target only for today's handler, and remove it before the backup.
+	sqlExec(t, db, `CREATE TABLE member_feed (registration_id BINARY(16) PRIMARY KEY, epoch BINARY(16), policy JSON)`)
 	s := startTestServer(t, "baseline-eight", db)
 	s.settings.OIDC.PlatformClientID, s.settings.OIDC.PlatformAudience = "open-auth-platform", "open-auth-platform-api"
 	s.rebuild(t)
@@ -105,6 +113,8 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 		t.Fatal("fixture lacks the original confirmed v1 position")
 	}
 
+	sqlExec(t, db, "DROP TABLE member_feed")
+	sqlExec(t, db, "ALTER TABLE app_registration DROP COLUMN sync_employee_number, DROP COLUMN sync_avatar, DROP COLUMN sync_time_zone")
 	// The optional drill uses the actual baseline 8 gateway and its original
 	// static build against a separate database restored from a logical backup.
 	t.Run("isolated backup and original build rollback", func(t *testing.T) {
@@ -114,6 +124,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 		}
 		restore := databaseAtBaseline(t, "001_organization.sql")
 		copyP06Database(t, db, restore)
+		sqlExec(t, restore, "ALTER TABLE app_registration DROP COLUMN session_policy")
 		if count(t, restore, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 8 {
 			t.Fatal("logical restore did not produce baseline 8")
 		}
@@ -150,6 +161,12 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 		count(t, db, "SELECT COUNT(*) FROM admission WHERE id=? AND registration_id=?", reference[:], reg[:]) != 1 {
 		t.Fatal("forward migration changed existing subjects, identifiers or admissions")
 	}
+	sqlExec(t, db, "ALTER TABLE app_registration DROP COLUMN session_policy")
+	applyMigration(t, db, p08Migration)
+	applyMigration(t, db, subjectAvatarMigration)
+	applyMigration(t, db, autonomousSessionMigration)
+	applyMigration(t, db, profileMigration)
+	applyMigration(t, db, sharingMigration)
 	var status application.ConnectionStatus
 	appCall(t, s, app.AppCredential, "GET", "/status", nil, &status, 200)
 	if status.Acked != 1 || status.Committed != 2 || status.Epoch != epoch || status.Version != 1 {
@@ -161,7 +178,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 	if who := p06Me(t, s, user); who.ID != person || who.Email != "baseline-eight@example.test" || who.Alias != "" {
 		t.Fatal("existing account and verified address were not preserved")
 	}
-	t.Logf("Baseline 8 through 11 retained subject and application stream %s with ACK 1 and queued seq 2", epoch)
+	t.Logf("Baseline 8 through 16 retained subject and application stream %s with ACK 1 and queued seq 2", epoch)
 }
 
 func provisionBaselineEight(t *testing.T, s *testServer, reg, person uuid.UUID, key, clientSecret string, savePassword func(*sql.Tx) error) {

@@ -30,6 +30,7 @@ import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
 import { useCSVDownload } from '../../hooks/useCSVDownload';
 import { useTextFilter } from '../../hooks/useTextFilter';
+import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useActivityActionLabel } from '../../i18n/useMessageLabel';
 import { useWorkspace } from '../../router/workspaceContext';
 import DateTimeField from '../../components/forms/DateTimeField';
@@ -39,8 +40,6 @@ import MemberAudit from './MemberAudit';
 
 const empty: AuditEntry[] = [];
 const day = 86_400_000;
-const auditGridPage = { pagination: { paginationModel: { page: 0, pageSize: 50 } } };
-const auditPageSizes = [50];
 
 function operationPath(listPath: string, id: string, task?: string) {
   return recordPath(listPath, { operation: id, ...(task && { task }) });
@@ -54,13 +53,14 @@ export default function Audit() {
   const title = t('navigation:pages.audit');
   const record = params.get('record') ?? undefined;
 
+  const memberBack = record ? { to: memberAuditPath(undefined, listPath), label: t('personalAudit.back') } : undefined;
   if (kind === 'personal') {
-    return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]}>
+    return <PageContainer back={memberBack} title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]}>
       <MemberAudit id={record} listPath={listPath} />
     </PageContainer>;
   }
   if (params.get('tab') === 'personal') {
-    return <PageContainer title={title} breadcrumbs={[{ title }]}>
+    return <PageContainer back={memberBack} title={title} breadcrumbs={[{ title }]}>
       <AuditTabs listPath={listPath} personal />
       <Box role="tabpanel" id="personal-audit-panel" aria-labelledby="personal-audit-tab">
         <MemberAudit id={record} listPath={listPath} />
@@ -88,9 +88,11 @@ function AuditTabs({ listPath, personal = false }: { listPath: string; personal?
 function ManagementAudit({ listPath, title }: { listPath: string; title: string }) {
   const { t } = useTranslation('management');
   const { zone, format } = useAccountTime();
+  const resultLabel = useAuditResult();
   const { actingOrgId: organization } = useWorkspace();
   const navigate = useNavigate();
   const actionLabel = useActivityActionLabel();
+  const actions = t('personalAudit.actions', { returnObjects: true });
   const compact = useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'));
   const [fromInput, setFrom] = useState<LocalTime>({ value: '' });
   const [toInput, setTo] = useState<LocalTime>({ value: '' });
@@ -109,7 +111,7 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
     ...(outcome && { outcome }),
   };
   const csv = useCSVDownload();
-  const query = useCursorPage<AuditEntry>(invalidTime ? null : scoped('audit', organization, filters));
+  const query = useCursorPage<AuditEntry>(invalidTime ? null : scoped('audit', organization, filters), 'limit');
   const cursorExpired = query.error instanceof ApiError && query.error.status === 400 && query.first;
   const filtered = Boolean(fromInput.value || toInput.value || action.field.value || outcome);
   const canExport = !invalidTime && !action.pending && duration <= 30 * day;
@@ -127,7 +129,7 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
       `openauth-audit-${organization || 'system'}-${range}.csv`);
   }
 
-  const outcomeChip = (value: AuditEntry['outcome']) => <StatusChip state={value} label={t(`audit.outcomes.${value}`)} />;
+  const outcomeChip = (value: AuditEntry['outcome']) => <StatusChip state={value} label={resultLabel(value)} />;
   const rows = query.data?.data ?? empty;
 
   const columns = useMemo<GridColDef<AuditEntry>[]>(() => [
@@ -135,17 +137,18 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
     { field: 'action', headerName: t('audit.action'), minWidth: 190, flex: 1, valueFormatter: (value: string) => actionLabel(value) },
     {
       field: 'outcome', headerName: t('audit.outcome'), minWidth: 95,
-      valueFormatter: (outcome: AuditEntry['outcome']) => t(`audit.outcomes.${outcome}`),
-      renderCell: ({ row }) => <StatusChip state={row.outcome} label={t(`audit.outcomes.${row.outcome}`)} />,
+      valueFormatter: (outcome: AuditEntry['outcome']) => resultLabel(outcome),
+      renderCell: ({ row }) => <StatusChip state={row.outcome} label={resultLabel(row.outcome)} />,
     },
-    { field: 'result_code', headerName: t('audit.resultCode'), minWidth: 160 },
+    { field: 'result_code', headerName: t('audit.resultCode'), minWidth: 160, valueFormatter: (code: string) => resultLabel(code) },
+    { field: 'field', headerName: t('audit.changes'), minWidth: 180, valueFormatter: (field?: string) => field ? resultLabel(field) : t('audit.noDetail') },
     { field: 'actor_id', headerName: t('audit.actor'), minWidth: 170 },
     { field: 'subject_id', headerName: t('audit.subject'), minWidth: 170 },
     { field: 'scope_org_id', headerName: t('audit.scope'), minWidth: 170 },
     recordActions<AuditEntry>(t('fields.actions'), ({ operation_id }) => operation_id ? [{
       id: 'operation', icon: <ReceiptLongOutlined />, label: t('audit.openOperation'), onClick: () => void navigate(operationPath(listPath, operation_id)),
     }] : [], 'operation'),
-  ], [listPath, navigate, t, format, actionLabel]);
+  ], [listPath, navigate, t, format, actionLabel, resultLabel]);
 
   return (
     <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={query.reload}>
@@ -163,11 +166,14 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
         }}>
           <DateTimeField label={t('audit.from')} name="from" input={fromInput} onChange={setFrom} />
           <DateTimeField label={t('audit.to')} name="to" input={toInput} onChange={setTo} />
-          <Field label={t('audit.action')} name="action" helperText=" " {...action.field} />
+          <Field label={t('audit.action')} name="action" helperText=" " {...action.field}
+            slotProps={{ htmlInput: { ...action.field.slotProps.htmlInput, list: 'audit-actions' } }} />
+          <datalist id="audit-actions">{Object.keys(actions).map(code =>
+            <option key={code} value={code} label={actionLabel(code)} />)}</datalist>
           <Field label={t('audit.outcome')} name="outcome" select value={outcome}
             onChange={(event) => setOutcome(event.target.value)} helperText=" " slotProps={{ select: { displayEmpty: true } }}>
             {option('', t('audit.anyOutcome'))}
-            {(['success', 'denied', 'error'] as const).map((value) => option(value, t(`audit.outcomes.${value}`)))}
+            {(['success', 'denied', 'error'] as const).map((value) => option(value, resultLabel(value)))}
           </Field>
         </Box>
         {invalidRange && <Alert severity="warning">{t('audit.rangeError')}</Alert>}
@@ -193,29 +199,42 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
         {cursorExpired ? <Alert severity="warning" action={<Button color="inherit" onClick={query.first}>{t('organizationSource.rosterFirstPage')}</Button>}>
           {t('workspace.cursorExpired')}
         </Alert> : !invalidTime && (compact ? <Resource query={query}>{({ data }) => data.length ?
-          <Stack spacing={1}>{data.map((row) => <Section key={row.id} title={actionLabel(row.action)} action={outcomeChip(row.outcome)}>
+          <Stack ref={query.listStart} spacing={1}>{data.map((row) => <Section key={row.id} title={actionLabel(row.action)} action={outcomeChip(row.outcome)}>
             <RecordFields fields={[
               { label: t('audit.time'), value: format(row.occurred_at) },
               { label: t('audit.actor'), value: row.actor_id },
               { label: t('audit.subject'), value: row.subject_id },
               { label: t('audit.scope'), value: row.scope_org_id },
               ...(row.registration_id ? [{ label: t('audit.registration'), value: row.registration_id }] : []),
-              { label: t('audit.resultCode'), value: row.result_code },
+              { label: t('audit.resultCode'), value: resultLabel(row.result_code) },
+              { label: t('audit.changes'), value: row.field ? resultLabel(row.field) : t('audit.noDetail') },
             ]} />
             {row.operation_id && <Button component={Link} to={operationPath(listPath, row.operation_id)}
               sx={{ alignSelf: 'start' }}>{t('audit.openOperation')}</Button>}
           </Section>)}</Stack> : <Alert severity="info">{t('personalAudit.empty')}</Alert>}</Resource>
           : <RecordsGrid rows={rows} columns={columns} loading={query.loading} error={query.error} onRefresh={query.reload}
-            initialState={auditGridPage} pageSizeOptions={auditPageSizes} hideFooterPagination
+            paging={{ ...query, loading: query.loading || action.pending }}
             rowPath={(row) => row.operation_id ? operationPath(listPath, row.operation_id) : undefined} />)}
-        {!cursorExpired && <CursorControls {...query} loading={query.loading || action.pending} />}
+        {compact && !invalidTime && !cursorExpired && <CursorControls {...query} loading={query.loading || action.pending} />}
       </Stack>
     </PageContainer>
   );
 }
 
+function useAuditResult() {
+  const { t, i18n } = useTranslation('management');
+  const domain = useDomainLabel();
+  return (code: string) => {
+    const value = domain(code);
+    if (value !== code) return value;
+    const error = i18n.getResource(i18n.resolvedLanguage ?? i18n.language, 'errors', 'codes.' + code);
+    return typeof error === 'string' ? error : t('audit.unknownResult', { code });
+  };
+}
+
 function OperationDetail({ id, task, listTitle, listPath }: { id: string; task: string | null; listTitle: string; listPath: string }) {
   const { t } = useTranslation('management');
+  const resultLabel = useAuditResult();
   const { actingOrgId: organization } = useWorkspace();
   const query = useResource<Result>(scoped('operations/' + encodeURIComponent(id), organization, { view: 'work' }));
   const list = { title: listTitle, path: listPath };
@@ -235,7 +254,7 @@ function OperationDetail({ id, task, listTitle, listPath }: { id: string; task: 
         <Stack spacing={2}>
           <RecordFields fields={[
             { label: t('audit.operationId'), value: id },
-            { label: t('fields.state'), value: <StatusChip state={result.state} /> },
+            { label: t('fields.state'), value: <StatusChip state={result.state} label={resultLabel(result.state)} /> },
           ]} />
           {result.delivery && (
             <>
@@ -246,7 +265,7 @@ function OperationDetail({ id, task, listTitle, listPath }: { id: string; task: 
                   sx={{ alignSelf: 'flex-start', textAlign: 'left', overflowWrap: 'anywhere' }}>{t('audit.eventTask', { id: taskId })}</Button>
               )}
               {result.delivery.mail?.map((mail) => <Typography key={mail.id} component="div">
-                {t('audit.mail', { state: mail.state, attempts: mail.attempts })} {mail.last_error_code ?? ''}
+                {t('audit.mail', { state: resultLabel(mail.state), attempts: mail.attempts })} {mail.last_error_code ? resultLabel(mail.last_error_code) : ''}
                 <Button component={Link} to={operationPath(listPath, id, mail.id)}>{t('audit.task')}</Button>
               </Typography>)}
             </>
@@ -260,6 +279,7 @@ function OperationDetail({ id, task, listTitle, listPath }: { id: string; task: 
 function TaskDetail({ id, operation, reload }: { id: string; operation: string; reload: () => void }) {
   const { format } = useAccountTime();
   const { t } = useTranslation('management');
+  const resultLabel = useAuditResult();
   const { actingOrgId: organization } = useWorkspace();
   const taskPath = 'tasks/' + encodeURIComponent(id);
   const task = useResource<{ operation_id: string; state: string; attempts: number; target_version: string; next_attempt_at: string; last_error_code?: string }>(
@@ -271,12 +291,12 @@ function TaskDetail({ id, operation, reload }: { id: string; operation: string; 
       <Stack spacing={2}>
         <RecordFields fields={[
           { label: t('audit.taskId'), value: id },
-          { label: t('fields.state'), value: <StatusChip state={info.state} /> },
+          { label: t('fields.state'), value: <StatusChip state={info.state} label={resultLabel(info.state)} /> },
         ]} />
         <Typography>{t(info.state === 'reconciled' ? 'audit.taskReconciled' : 'audit.taskState', {
-          state: info.state, attempts: info.attempts, at: format(info.next_attempt_at),
+          state: resultLabel(info.state), attempts: info.attempts, at: format(info.next_attempt_at),
         })}</Typography>
-        {info.last_error_code && <Typography>{info.last_error_code}</Typography>}
+        {info.last_error_code && <Typography>{resultLabel(info.last_error_code)}</Typography>}
         {info.state === 'pending' && <Box sx={{ maxWidth: '40rem' }}>
           <MutationForm endpoint={'/management/' + taskPath + '/retry'} action={t('audit.retryTask')}
             fields={() => ({ acting_org_id: organization, expected_version: info.target_version })} onSuccess={() => { task.reload(); reload(); }}

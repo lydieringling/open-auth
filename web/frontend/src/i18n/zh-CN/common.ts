@@ -3,6 +3,11 @@ export default {
     title: '{{brand}} · 统一认证接入平台',
     description: '{{brand}} 是面向内部业务系统的统一认证接入平台。',
   },
+  paging: {
+    size: '每页条数',
+    summary: '第 {{page}} 页 · 本页 {{count}} 条',
+    first: '首页',
+  },
   actions: {
     signIn: '登录',
     goToSignIn: '前往登录',

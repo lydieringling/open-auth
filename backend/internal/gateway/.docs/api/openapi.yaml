@@ -67,6 +67,7 @@ paths:
                 username: { type: string }
                 password: { type: string, format: password }
       responses:
+        '200': { description: 跨源 HTML 登录成功后由无脚本过渡页导航至已登记回调, content: { text/html: { schema: { type: string } } } }
         '303': { description: 重定向到已登记回调 }
         '400': { $ref: '#/components/responses/ProtocolError' }
         '401': { description: 登录失败页面 }
@@ -136,7 +137,7 @@ paths:
       security: [{ ApplicationCredential: [] }]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
-      description: 每次请求提供一个幂等键。同键重试复核当前资格后返回原准入。相同键输入变化返回 IDEMPOTENCY_CONFLICT。
+      description: 请求策略须与登记一致。平台管控的同键重试复核资格。应用自主仅接受首次授权码签发的令牌，每个令牌只绑定一个幂等键，有效窗口内同键重试可取回已提交的决定。
       requestBody:
         required: true
         content:
@@ -145,9 +146,13 @@ paths:
               type: object
               required: [access_token]
               additionalProperties: false
+              allOf:
+                - if: { required: [session_policy], properties: { session_policy: { const: autonomous } } }
+                  then: { properties: { ttl_seconds: { enum: [0, 120], default: 120 } } }
               properties:
                 access_token: { type: string }
-                ttl_seconds: { type: integer, minimum: 0, maximum: 43200, default: 43200 }
+                session_policy: { $ref: '#/components/schemas/SessionPolicy', default: managed }
+                ttl_seconds: { type: integer, minimum: 0, maximum: 43200, description: 平台管控缺省 43200 秒，应用自主固定 120 秒。0 等同缺省。 }
       responses:
         '200':
           description: 本登记主体、准入引用与原始水位
@@ -155,9 +160,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Admission' }
         '400': { $ref: '#/components/responses/BusinessError' }
-        '401': { $ref: '#/components/responses/BusinessError', description: APP_CREDENTIAL_INVALID 或 USER_PROOF_INVALID。仅前者停止对应实例的受保护访问。 }
-        '403': { $ref: '#/components/responses/BusinessError', description: ACCESS_DENIED。证明不适用于本登记或当前策略拒绝准入。 }
-        '409': { $ref: '#/components/responses/BusinessError', description: IDEMPOTENCY_CONFLICT。同键输入不同。 }
+        '401': { $ref: '#/components/responses/BusinessError', description: APP_CREDENTIAL_INVALID 或 USER_PROOF_INVALID。应用凭证失效时停止新准入，平台管控登记同时停止对应实例的受保护访问。 }
+        '403': { $ref: '#/components/responses/BusinessError', description: ACCESS_DENIED 表示证明不适用于本登记或当前策略拒绝准入。SESSION_POLICY_MISMATCH 表示请求策略与登记不一致。 }
+        '409': { $ref: '#/components/responses/BusinessError', description: IDEMPOTENCY_CONFLICT 表示同键输入不同或自治令牌已绑定到另一个键。 }
         '429': { $ref: '#/components/responses/BusinessError' }
         '503': { $ref: '#/components/responses/BusinessError' }
   /health/live:
@@ -803,7 +808,29 @@ paths:
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "mapping_mode", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "mapping_mode": {"$ref": "#/components/schemas/MappingMode"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [base_id, app_key, name, client_id, audience, redirect_uri, mapping_mode, ttl_seconds, reason]
+              allOf:
+                - if: { required: [session_policy], properties: { session_policy: { const: autonomous } } }
+                  then: { properties: { mapping_mode: { const: partial }, ttl_seconds: { maximum: 2592000 } } }
+              properties:
+                base_id: { type: string, format: uuid }
+                app_key: { type: string }
+                name: { type: string }
+                client_id: { type: string }
+                audience: { type: string }
+                redirect_uri: { type: string, format: uri }
+                launch_uri: { $ref: '#/components/schemas/LaunchURI' }
+                mapping_mode: { $ref: '#/components/schemas/MappingMode' }
+                session_policy: { $ref: '#/components/schemas/SessionPolicy', default: managed }
+                ttl_seconds: { type: integer, minimum: 1, maximum: 4294967295 }
+                reason: { type: string, minLength: 1, maxLength: 1000 }
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -1019,11 +1046,11 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/me/profile:
     post:
-      summary: "同一次更新本人显示名、联系电话及所选账户时区"
+      summary: "更新本人显示名、电话、员工编号和时区"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version"], "properties": {"display_name": {"type": "string"}, "phone": {"type": "string"}, "time_zone": {"$ref": "#/components/schemas/TimeZone", "description": "省略时沿用已保存的时区"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version"], "properties": {"display_name": {"type": "string"}, "phone": {"type": "string"}, "employee_number": {"type":"string","description":"去除首尾空白，限 64 位英文字母、数字、点、下划线或短横线。省略保留，空串释放，冲突返回 409 EMPLOYEE_NUMBER_TAKEN"}, "time_zone": {"$ref": "#/components/schemas/TimeZone", "description": "省略时沿用已保存的时区"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -1250,7 +1277,7 @@ paths:
         '200': {"description": "同一原引用在仍适用时复用已提交的新引用", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Admission"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
         '401': {"$ref": "#/components/responses/BusinessError", "description": "APP_CREDENTIAL_INVALID。停止对应凭证实例的受保护访问。"}
-        '403': {"$ref": "#/components/responses/BusinessError", "description": "ACCESS_DENIED。引用失效、跨登记、跨撤销界限或当前策略拒绝续期。"}
+        '403': {"$ref": "#/components/responses/BusinessError", "description": "ACCESS_DENIED 表示引用失效、跨登记、跨撤销界限或当前策略拒绝续期。应用自主返回 SESSION_POLICY_UNSUPPORTED。"}
         '404': {"$ref": "#/components/responses/BusinessError"}
         '409': {"$ref": "#/components/responses/BusinessError"}
         '429': {"$ref": "#/components/responses/BusinessError"}
@@ -1258,6 +1285,7 @@ paths:
   /v2/application/heartbeat:
     post:
       summary: 记录实例心跳并按当前登记策略延长有效凭证
+      description: 应用自主登记返回 403 SESSION_POLICY_UNSUPPORTED，平台凭证有效期不因调用延长。
       security: [{ ApplicationCredential: [] }]
       requestBody:
         required: true
@@ -1270,6 +1298,9 @@ paths:
   /v2/application/status:
     get:
       summary: 查询本登记的连接与交付状态
+      parameters:
+        - { name: X-Member-Sync, in: header, schema: { type: string, enum: ['1'] }, description: 成员消费进程传 1，使用独立成员额度 }
+      description: 应用自主登记的实例列表为空，交付序号为 0，交付与对账标记为 false。
       security: [{ ApplicationCredential: [] }]
       responses:
         '200': { description: 登记连接状态, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectionStatus' } } } }
@@ -1277,17 +1308,130 @@ paths:
   /v2/application/subjects/{sub}:
     get:
       summary: 查询本登记已准入的主体状态与可选展示数据
-      description: 仅本登记曾准入的主体可查。登记有效、客户端启用且主体仍具资格时，按登记逐项返回显示名、头像缩略图和时区。无字段授权时省略对应键。
+      description: 仅本登记曾准入的主体可查。登记有效、客户端启用且主体仍具资格时，返回账号类型，按登记逐项返回显示名、头像缩略图、员工编号和时区。无字段授权时省略对应键。
       security: [{ ApplicationCredential: [] }]
       parameters:
         - { name: sub, in: path, required: true, schema: { type: string } }
+        - { name: X-Member-Epoch, in: header, schema: { type: string, format: uuid }, description: 订阅重读须传成员代次，防止将存储故障误判为头像清空 }
       responses:
+        '409': { description: 成员订阅代次失效 }
+        '503': { description: 暂时无法读取完整投影，保留副本并重试 }
         '200': { description: 当前主体状态, content: { application/json: { schema: { $ref: '#/components/schemas/KnownSubject' } } } }
         '404': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/members/start:
+    post:
+      summary: 建立新代次，废止旧进度，开始基线读取
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: 成员共享结果，空列表可省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { description: 输入无效或确认超过已投递位置 }
+        '401': { description: 应用凭证无效 }
+        '403': { description: 未授权或登记暂停 }
+        '409': { description: 代次失效或需重建 }
+  /v2/application/members/subjects:
+    post:
+      summary: 分页列出当前可共享的曾准入主体
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MemberRequest'
+                - required: [stream_epoch]
+      responses:
+        '200':
+          description: 成员共享结果，空列表可省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { description: 输入无效或确认超过已投递位置 }
+        '401': { description: 应用凭证无效 }
+        '403': { description: 未授权或登记暂停 }
+        '409': { description: 代次失效或需重建 }
+  /v2/application/members/history:
+    post:
+      summary: 分页读取授权历史，可指定 membership_id，独立查询可省略代次
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MemberRequest'
+                - required: []
+      responses:
+        '200':
+          description: 成员共享结果，空列表可省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { description: 输入无效或确认超过已投递位置 }
+        '401': { description: 应用凭证无效 }
+        '403': { description: 未授权或登记暂停 }
+        '409': { description: 代次失效或需重建 }
+  /v2/application/members/pull:
+    post:
+      summary: 从确认位置起拉取成员变更
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MemberRequest'
+                - required: [stream_epoch]
+      responses:
+        '200':
+          description: 成员共享结果，空列表可省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { description: 输入无效或确认超过已投递位置 }
+        '401': { description: 应用凭证无效 }
+        '403': { description: 未授权或登记暂停 }
+        '409': { description: 代次失效或需重建 }
+  /v2/application/members/ack:
+    post:
+      summary: 累计确认已持久化的连续事件
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MemberRequest'
+                - required: [stream_epoch, ack_seq]
+      responses:
+        '200':
+          description: 成员共享结果，空列表可省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { description: 输入无效或确认超过已投递位置 }
+        '401': { description: 应用凭证无效 }
+        '403': { description: 未授权或登记暂停 }
+        '409': { description: 代次失效或需重建 }
   /v2/application/events/pull:
     post:
       summary: 读取本代次从已确认位置起的连续事件
+      description: 应用自主登记返回 403 SESSION_POLICY_UNSUPPORTED。
       security: [{ ApplicationCredential: [] }]
       requestBody:
         required: true
@@ -1315,6 +1459,7 @@ paths:
   /v2/application/events/ack:
     post:
       summary: 确认本代次已交付的连续处理末序号
+      description: 应用自主登记返回 403 SESSION_POLICY_UNSUPPORTED。
       security: [{ ApplicationCredential: [] }]
       requestBody:
         required: true
@@ -1328,6 +1473,7 @@ paths:
   /v2/application/events/reconcile:
     post:
       summary: 创建或连续读取同一个对账快照
+      description: 应用自主登记返回 403 SESSION_POLICY_UNSUPPORTED。
       security: [{ ApplicationCredential: [] }]
       requestBody:
         required: true
@@ -1343,6 +1489,7 @@ paths:
   /v2/application/events/reconcile/ack:
     post:
       summary: 确认已完整读取且持久应用的对账基线
+      description: 应用自主登记返回 403 SESSION_POLICY_UNSUPPORTED。
       security: [{ ApplicationCredential: [] }]
       requestBody:
         required: true
@@ -1399,7 +1546,7 @@ paths:
           headers: { ETag: { schema: { type: string } } }
           content:
             application/json:
-              schema: { type: object, required: [display_name, phone, has_avatar, version, time_zone, hire_date], properties: { display_name: { type: string }, phone: { type: [string, 'null'] }, has_avatar: { type: boolean }, version: { $ref: '#/components/schemas/Sequence' }, time_zone: { $ref: '#/components/schemas/TimeZone' }, hire_date: { $ref: '#/components/schemas/HireDate' } } }
+              schema: { type: object, required: [display_name, phone, has_avatar, version, time_zone, hire_date], properties: { display_name: { type: string }, phone: { type: [string, 'null'] }, employee_number: { type: [string, 'null'] }, previous_login_at: { type: [string, 'null'], format: date-time }, has_avatar: { type: boolean }, version: { $ref: '#/components/schemas/Sequence' }, time_zone: { $ref: '#/components/schemas/TimeZone' }, hire_date: { $ref: '#/components/schemas/HireDate' } } }
         default: { $ref: '#/components/responses/BusinessError' }
   /v1/profile/audit:
     get:
@@ -1745,7 +1892,7 @@ paths:
       responses:
         '200':
           description: 零基页号及同水位的组织、人员和关系
-          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPage' } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectorySnapshotPage' } } }
         '403': { $ref: '#/components/responses/BusinessError', description: ACCESS_DENIED。登记暂停或当前目录授权不足。 }
         '409': { $ref: '#/components/responses/BusinessError' }
         '429': { $ref: '#/components/responses/BusinessError', description: RATE_LIMITED。目录请求超过当前窗口的登记预算。 }
@@ -1992,6 +2139,7 @@ components:
         end_operation_id: { type: string, format: uuid }
         end_source: { enum: [administrative, approval] }
         end_reason: { type: string }
+    SessionPolicy: { type: string, enum: [managed, autonomous], description: 登记创建时决定。应用自主固定为部分映射和无目录访问。 }
     MappingMode: { type: string, enum: [complete, partial] }
     MappingReview:
       type: object
@@ -2034,7 +2182,7 @@ components:
       properties:
         mapping_mode: { type: string, enum: [complete, partial, legacy], description: legacy 是已注销登记在管理读取中的历史标记 }
         permission: { $ref: '#/components/schemas/DirectoryPermission' }
-        local_accounts: { $ref: '#/components/schemas/DirectoryLocalAccounts' }
+        local_accounts: { type: string, enum: [disabled, maintenance, unmapped, all], description: 应用自主登记只读值为 all。 }
         registration_id: { type: string, format: uuid }
         registration_state: { type: string, enum: [provisioning, active, paused, closed] }
         scope_version: { $ref: '#/components/schemas/Sequence' }
@@ -2149,7 +2297,7 @@ components:
       properties:
         epoch: { type: string, format: uuid }
         page: { type: integer, minimum: 0 }
-    DirectoryPage:
+    DirectorySnapshotPage:
       type: object
       required: [epoch, page, items]
       properties:
@@ -2290,9 +2438,10 @@ components:
       allOf:
         - { $ref: '#/components/schemas/DeliveryProgress' }
         - type: object
-          required: [registration_id, state, credential_version, instances, unconfirmed_closure]
+          required: [registration_id, session_policy, state, credential_version, instances, unconfirmed_closure]
           properties:
             registration_id: { type: string, format: uuid }
+            session_policy: { $ref: '#/components/schemas/SessionPolicy' }
             state: { enum: [provisioning, active, paused, closed] }
             credential_version: { $ref: '#/components/schemas/Sequence' }
             credential_expires_at: { type: string, format: date-time }
@@ -2323,7 +2472,64 @@ components:
         - type: object
           properties:
             avatar_thumbnail: { $ref: '#/components/schemas/AvatarThumbnail', description: 仅单人查询按 sync_avatar 授权返回 }
+            employee_number: { type: string, description: 仅单人查询按 sync_employee_number 授权返回 }
+            account_kind: { $ref: '#/components/schemas/AccountKind' }
             time_zone: { $ref: '#/components/schemas/TimeZone', description: 仅单人查询按 sync_time_zone 授权返回 }
+    MemberSharing:
+      type: object
+      additionalProperties: false
+      description: 仅系统管理员在 configure 中整体替换。省略保持，空对象撤销。
+      properties:
+        profile_events: { type: boolean, default: false }
+        history_events: { type: boolean, default: false }
+        history_org_ids: { type: array, maxItems: 64, uniqueItems: true, items: { type: string, format: uuid } }
+        history_from: { type: string, format: date-time, description: 指定组织时必填，包含起点 }
+        history_until: { type: string, format: date-time, description: 不含终点 }
+    MemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        stream_epoch: { type: string, format: uuid }
+        ack_seq: { $ref: '#/components/schemas/Sequence' }
+        after: { type: string, maxLength: 255 }
+        membership_id: { type: string, format: uuid }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    MemberPage:
+      type: object
+      required: [stream_epoch, member_sharing, acked_seq, committed_seq]
+      properties:
+        stream_epoch: { type: string, format: uuid }
+        member_sharing: { $ref: '#/components/schemas/MemberSharing' }
+        acked_seq: { $ref: '#/components/schemas/Sequence' }
+        committed_seq: { $ref: '#/components/schemas/Sequence' }
+        next: { type: string }
+        subjects: { type: array, items: { type: string } }
+        memberships:
+          type: array
+          items:
+            type: object
+            required: [membership_id, person_id, org_id, valid_from, version]
+            properties:
+              membership_id: { type: string, format: uuid }
+              person_id: { type: string, format: uuid }
+              org_id: { type: string, format: uuid }
+              valid_from: { type: string, format: date-time }
+              valid_until: { type: string, format: date-time }
+              version: { $ref: '#/components/schemas/Sequence' }
+        events:
+          type: array
+          items:
+            type: object
+            required: [seq, type]
+            properties:
+              seq: { $ref: '#/components/schemas/Sequence' }
+              type: { enum: [profile_changed, profile_refresh, membership_changed, watermark] }
+              sub: { type: string }
+              changed_fields: { type: array, items: { enum: [display_name, employee_number, avatar, time_zone] } }
+              org_id: { type: string, format: uuid }
+              membership_id: { type: string, format: uuid }
+              from: { type: string, format: date-time }
+              until: { type: string, format: date-time }
     ApplicationEvent:
       type: object
       required: [schema_version, event_id, registration_id, stream_epoch, seq, type, committed_at, scope]
@@ -2334,7 +2540,7 @@ components:
         stream_epoch: { type: string, format: uuid }
         seq: { $ref: '#/components/schemas/Sequence' }
         committed_at: { type: string, format: date-time }
-        type: { enum: [watermark, eligibility_changed, access_revoked, registration_changed, display_name_changed] }
+        type: { enum: [watermark, eligibility_changed, access_revoked, registration_changed] }
         scope: { enum: [registration, subject] }
         subject: { type: string }
         eligibility: { type: boolean }
@@ -2342,7 +2548,6 @@ components:
         instant_cutoff: { $ref: '#/components/schemas/Sequence' }
         registration_state: { enum: [active, paused, closed] }
         close_at: { type: string, format: date-time }
-        display_name: { type: string }
     ReconcileSnapshot:
       type: object
       required: [snapshot_ref, stream_epoch, watermark, instant_cutoff, registration_state, expires_at, items]
@@ -2367,8 +2572,10 @@ components:
         redirect_uri: { type: string, format: uri }
         launch_uri: { $ref: '#/components/schemas/LaunchURI' }
         ttl_seconds: { type: integer, minimum: 1, maximum: 4294967295 }
+        member_sharing: { $ref: '#/components/schemas/MemberSharing' }
         sync_display_name: { type: boolean, description: 允许读取和同步显示名 }
         sync_avatar: { type: boolean, description: 允许单人查询头像缩略图 }
+        sync_employee_number: { type: boolean, description: 允许单人查询自填编号，默认关闭 }
         sync_time_zone: { type: boolean, description: 允许单人查询账户时区 }
         close_at: { type: string, format: date-time }
     AuditEntry:
@@ -2380,6 +2587,7 @@ components:
         action: { type: string }
         outcome: { enum: [success, denied, error] }
         result_code: { type: string }
+        field: { type: string, description: 仅提供操作可确定的字段名，不返回字段内容 }
         actor_id: { type: string, format: uuid }
         subject_id: { type: string, format: uuid }
         scope_org_id: { type: string, format: uuid }
@@ -2591,6 +2799,7 @@ components:
         base_name: { type: string }
         name: { type: string }
         state: { type: string }
+        session_policy: { $ref: '#/components/schemas/SessionPolicy' }
         app_key: { type: string }
         client_id: { type: string }
         audience: { type: string }
@@ -2600,26 +2809,30 @@ components:
         redirect_uri: { type: string, format: uri }
         launch_uri: { type: string, format: uri }
         ttl_seconds: { type: integer, minimum: 1 }
+        member_sharing: { $ref: '#/components/schemas/MemberSharing' }
         sync_display_name: { type: boolean, description: 允许读取和同步显示名 }
         sync_avatar: { type: boolean, description: 允许单人查询头像缩略图 }
+        sync_employee_number: { type: boolean, description: 允许单人查询自填编号，默认关闭 }
         sync_time_zone: { type: boolean, description: 允许单人查询账户时区 }
         credential_version: { $ref: '#/components/schemas/Sequence' }
         oidc_secret_version: { $ref: '#/components/schemas/Sequence' }
     SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}, "can_revoke": {"type": "boolean"}, "active_descendants": {"type": "integer", "minimum": 0, "description": "精确定位可撤销来源时的当前有效下游数"}}}
     PersonalApplication:
       type: object
-      required: [id, base_id, base_name, name, state, available, quick_login, base_member, base_duty, sources]
+      required: [id, base_id, base_name, name, state, session_policy, available, quick_login, base_member, base_duty, sources]
       properties:
         id: { type: string, format: uuid }
         base_id: { type: string, format: uuid }
         base_name: { type: string }
         name: { type: string }
         state: { type: string }
-        available: { type: boolean }
+        session_policy: { $ref: '#/components/schemas/SessionPolicy' }
+        available: { type: boolean, description: 平台侧允许通过统一认证登录，应用执行最终业务访问判定。 }
         unavailable_reason: { type: string, description: 当前已定义的原因码为 registration_paused }
         has_logo: { type: boolean }
         branding_version: { $ref: '#/components/schemas/Sequence' }
         quick_login: { type: boolean }
+        entry_url: { type: string, format: uri, description: 应用站点根地址。优先使用快登地址的源，否则使用回调地址的源，不含回调路径和参数。 }
         base_member: { type: boolean }
         base_duty: { type: boolean }
         sources:
@@ -2633,12 +2846,14 @@ components:
               organization: { type: string }
     Admission:
       type: object
-      required: [issuer, sub, registration_id, stream_epoch, admitted_seq, admission_ref, confirmed_at, expires_at]
+      required: [issuer, sub, account_kind, registration_id, session_policy, stream_epoch, admitted_seq, admission_ref, confirmed_at, expires_at]
       properties:
         issuer: { type: string }
         sub: { type: string }
         registration_id: { type: string, format: uuid }
+        session_policy: { $ref: '#/components/schemas/SessionPolicy' }
         stream_epoch: { type: string, format: uuid }
+        account_kind: { $ref: '#/components/schemas/AccountKind' }
         admitted_seq: { $ref: '#/components/schemas/Sequence' }
         admission_ref: { $ref: '#/components/schemas/OpaqueRef' }
         confirmed_at: { type: string, format: date-time }

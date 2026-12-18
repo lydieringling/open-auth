@@ -65,7 +65,7 @@ export default function SystemOrganizationTree() {
       </Field>
     </Box>
     {results.path && <Section title={t('filters.matches')}>
-      <Resource query={results}>{({ data }) => data.length ? <List disablePadding dense sx={{ maxHeight: '16rem', overflowY: 'auto' }}>
+      <Resource query={results}>{({ data }) => data.length ? <List key={results.pageKey} disablePadding dense sx={{ maxHeight: '16rem', overflowY: 'auto' }}>
         {data.map((node) => <ListItemButton key={node.id} component="li" onClick={() => { locate(node.id); setReveal((value) => value + 1); }}>
           <ListItemText primary={node.name} secondary={[label(node.kind), node.id].join(' · ')} sx={{ overflowWrap: 'anywhere' }} />
           <StatusChip state={node.state} />

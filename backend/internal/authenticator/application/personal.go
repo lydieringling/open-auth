@@ -3,8 +3,10 @@ package application
 import (
 	"context"
 	"database/sql"
+	"net/url"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
@@ -13,25 +15,36 @@ import (
 )
 
 type PersonalApplication struct {
-	ID                uuid.UUID        `json:"id"`
-	Base              uuid.UUID        `json:"base_id"`
-	BaseName          string           `json:"base_name"`
-	Name              string           `json:"name"`
-	State             string           `json:"state"`
-	Available         bool             `json:"available"`
-	QuickLogin        bool             `json:"quick_login"`
-	BaseMember        bool             `json:"base_member"`
-	BaseDuty          bool             `json:"base_duty"`
-	Sources           []PersonalSource `json:"sources"`
-	HasLogo           bool             `json:"has_logo,omitempty"`
-	BrandingVersion   uint64           `json:"branding_version,string"`
-	UnavailableReason string           `json:"unavailable_reason,omitempty"`
+	ID                uuid.UUID                   `json:"id"`
+	Base              uuid.UUID                   `json:"base_id"`
+	BaseName          string                      `json:"base_name"`
+	Name              string                      `json:"name"`
+	EntryURL          string                      `json:"entry_url,omitempty"`
+	State             string                      `json:"state"`
+	SessionPolicy     authenticator.SessionPolicy `json:"session_policy"`
+	Available         bool                        `json:"available"`
+	QuickLogin        bool                        `json:"quick_login"`
+	BaseMember        bool                        `json:"base_member"`
+	BaseDuty          bool                        `json:"base_duty"`
+	Sources           []PersonalSource            `json:"sources"`
+	HasLogo           bool                        `json:"has_logo,omitempty"`
+	BrandingVersion   uint64                      `json:"branding_version,string"`
+	UnavailableReason string                      `json:"unavailable_reason,omitempty"`
 }
 
 type PersonalSource struct {
 	ID           uuid.UUID `json:"id"`
 	Kind         string    `json:"kind"`
 	Organization string    `json:"organization"`
+}
+
+// Only expose the site root. Callback paths and launch parameters are not public links.
+func applicationRoot(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}).String()
 }
 
 func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]PersonalApplication, error) {
@@ -49,7 +62,7 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 	}
 	const columns = `SELECT r.id,r.base_id,r.base_name,r.name,r.state,r.available,r.available AND r.has_launch,
 		r.base_member,r.base_duty,r.branding_version,EXISTS(SELECT 1 FROM app_logo l WHERE l.registration_id=r.id),
-		CASE WHEN NOT r.available AND r.state='paused' THEN 'registration_paused' ELSE '' END,`
+		CASE WHEN NOT r.available AND r.state='paused' THEN 'registration_paused' ELSE '' END,r.session_policy,r.entry_source,`
 	from := `g.id,COALESCE(g.kind,''),COALESCE(g.name,'') FROM visible_applications r
 		LEFT JOIN grants g ON g.registration_id=r.id ORDER BY r.name,r.id,g.name,g.id`
 	if a.CrossBase {
@@ -64,12 +77,14 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 	for rows.Next() {
 		var app PersonalApplication
 		var source PersonalSource
+		var entry string
 		if err := rows.Scan(&app.ID, &app.Base, &app.BaseName, &app.Name, &app.State, &app.Available, &app.QuickLogin, &app.BaseMember, &app.BaseDuty,
-			&app.BrandingVersion, &app.HasLogo, &app.UnavailableReason,
+			&app.BrandingVersion, &app.HasLogo, &app.UnavailableReason, &app.SessionPolicy, &entry,
 			&source.ID, &source.Kind, &source.Organization); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != app.ID {
+			app.EntryURL = applicationRoot(entry)
 			app.Sources = []PersonalSource{}
 			out = append(out, app)
 		}
@@ -95,7 +110,7 @@ func personalApplicationScope(ctx context.Context, tx *sql.Tx, a session.Actor, 
 	}
 	if a.CrossBase {
 		return `WITH visible_applications AS (
-			SELECT r.id,r.base_id,o.name AS base_name,r.name,r.state,r.branding_version,
+			SELECT r.id,r.base_id,o.name AS base_name,r.name,r.state,r.branding_version,r.session_policy,COALESCE(r.launch_uri,c.redirect_uri) AS entry_source,
 				TRUE AS available,r.launch_uri IS NOT NULL AS has_launch,FALSE AS base_member,FALSE AS base_duty
 			FROM app_registration r JOIN organization o ON o.id=r.base_id JOIN oidc_client c ON c.registration_id=r.id
 			WHERE c.enabled AND ` + entitlement.RegistrationAvailable + match + `) `, matchArgs, nil
@@ -114,7 +129,7 @@ func personalApplicationScope(ctx context.Context, tx *sql.Tx, a session.Actor, 
 		SELECT s.registration_id,s.id,s.kind,g.name FROM live s
 		JOIN membership m ON ` + entitlement.GrantedUse + ` JOIN organization g ON g.id=s.holder_org_id WHERE m.account_id=?
 	), applications AS (
-		SELECT r.id,r.base_id,o.name AS base_name,r.name,r.state,r.branding_version,
+		SELECT r.id,r.base_id,o.name AS base_name,r.name,r.state,r.branding_version,r.session_policy,COALESCE(r.launch_uri,c.redirect_uri) AS entry_source,
 			COALESCE((` + entitlement.RegistrationAvailable + `) AND c.enabled,FALSE) AS available,r.launch_uri IS NOT NULL AS has_launch,
 			` + entitlement.BaseMember + ` AS base_member,` + entitlement.BaseDuty + ` AS base_duty
 		FROM account a JOIN organization o ON o.id=a.home_base_id JOIN app_registration r ON r.base_id=o.id

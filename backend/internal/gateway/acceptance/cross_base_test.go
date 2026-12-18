@@ -77,6 +77,11 @@ func TestCrossBaseAccountAcrossRegistrations(t *testing.T) {
 		return out
 	}
 	beforeA, beforeB := admit(appA, "cross-a", password), admit(appB, "cross-b", "")
+	var renewed access.Admission
+	appCall(t, s, appA.AppCredential, "POST", "/admissions/renew", map[string]string{"admission_ref": beforeA.Reference}, &renewed, 200)
+	if beforeA.Kind != "cross_base" || beforeB.Kind != "cross_base" || renewed.Kind != "cross_base" {
+		t.Fatal("cross-base admission or renewal lost account type")
+	}
 	if beforeA.Subject != beforeB.Subject || beforeA.RegistrationID == beforeB.RegistrationID {
 		t.Fatal("the same account must be admitted independently by both applications")
 	}
@@ -109,7 +114,7 @@ func TestCrossBaseAccountAcrossRegistrations(t *testing.T) {
 	for _, app := range []operation.Result{appA, appB} {
 		var known application.KnownSubject
 		appCall(t, s, app.AppCredential, "GET", "/subjects/"+beforeA.Subject, nil, &known, 200)
-		if known.Eligible || known.Cutoff == 0 {
+		if known.Kind != "" || known.Eligible || known.Cutoff == 0 {
 			t.Fatal("frozen subject remained eligible or lacked a cutoff")
 		}
 	}

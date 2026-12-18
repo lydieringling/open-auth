@@ -105,7 +105,7 @@ function MessageList({ embedded }: { embedded: boolean }) {
           else groups.set(date, [row]);
         }
         if (!groups.size) return <Alert severity="info">{t(hasFilters ? 'messages.filteredEmpty' : 'messages.empty')}</Alert>;
-        return <Stack spacing={2}>
+        return <Stack ref={page.listStart} spacing={2}>
           <Typography variant="body2" color="text.secondary" role="status">{t('messages.pageCount', { count: data.length })}</Typography>
           {[...groups].map(([day, messages]) => <Box key={day} component="section" aria-label={day}>
             <Typography variant="subtitle2" component="h2">{day}</Typography>

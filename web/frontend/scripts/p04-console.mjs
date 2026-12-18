@@ -130,7 +130,7 @@ async function assertUserCell(cell) {
 
 async function assertPageHeader(page, backName) {
   const title = page.getByRole('heading', { level: 1 });
-  const header = title.locator('..');
+  const header = page.locator('main header').filter({ has: title });
   const refresh = action(header, '刷新');
   const back = backName ? openLink(header, backName).or(action(header, backName)) : undefined;
   const rightmostAction = back ?? refresh;
@@ -497,12 +497,12 @@ async function managerFlow(page) {
   });
   await page.locator('input[name="action"]').fill('revoke_grant');
   assert.equal((await filtered).status(), 200);
-  await page.getByRole('gridcell', { name: 'revoke_grant', exact: true }).first().waitFor();
+  await page.getByRole('gridcell', { name: '撤回应用资格', exact: true }).first().waitFor();
   const download = page.waitForEvent('download');
   await action(page, '导出审计 CSV').click();
   const csv = await readFile(await (await download).path(), 'utf8');
   assert.match(csv, /occurred_at,action,outcome/);
-  assert(csv.includes(fixture.receipt));
+  assert(csv.includes(fixture.receipt) && csv.includes('revoke_grant'));
   await action(page, '刷新').click();
   await assertLayout(page, 1440, 'p04-desktop-audit.png');
   await page.context().clearCookies();
@@ -819,9 +819,13 @@ async function memberFlow(page) {
   await action(listError, '重试').click();
   await page.getByRole('heading', { name: 'M3 p04', exact: true }).waitFor();
   const ordinary = page.getByRole('region', { name: 'M3 p04' });
-  await ordinary.getByText('登记当前可用', { exact: true }).waitFor();
-  await ordinary.locator('summary').press('Enter');
-  await ordinary.getByText('基地直属成员', { exact: true }).waitFor();
+  const ordinaryTitle = ordinary.getByRole('link', { name: 'M3 p04', exact: true });
+  await ordinaryTitle.hover();
+  const tip = page.getByRole('tooltip');
+  await tip.getByText('基地直属成员', { exact: true }).waitFor();
+  await tip.getByText('快速登录不可用', { exact: true }).waitFor();
+  assert.equal(await ordinaryTitle.getAttribute('target'), '_blank');
+  assert.equal(await ordinaryTitle.getAttribute('href'), await ordinary.getByRole('link').last().innerText());
   assert.equal(await action(ordinary, '快速登录').count(), 0);
   await viewMessage(page, /审批进度更新 · 调动 · M3 base/, fixture.transfer, 'result');
   await page.getByText('已批准', { exact: true }).first().waitFor();
@@ -858,11 +862,16 @@ async function memberFlow(page) {
     status: 503,
     json: { error: { code: 'DEPENDENCY_UNAVAILABLE' }, request_id: 'p09-local-retry' },
   }), { times: 1 });
-  await action(pilot, '快速登录').click();
-  await pilot.getByText(/p09-local-retry/).waitFor();
-  await action(pilot, '重新发起快速登录').click();
-  await page.waitForURL(fixture.pilotOrigin + '/');
-  await heading(page, 'P05 试点业务页');
+  await pilot.getByRole('link', { name: 'P05 Browser Pilot', exact: true }).click();
+  const failure = page.getByRole('dialog');
+  await failure.getByText(/p09-local-retry/).waitFor();
+  const opened = page.waitForEvent('popup');
+  await action(failure, '重新发起快速登录').click();
+  const business = await opened;
+  await business.waitForURL(fixture.pilotOrigin + '/');
+  await heading(business, 'P05 试点业务页');
+  assert.equal(await business.evaluate(() => window.opener), null);
+  assert(page.url().endsWith('/account/applications'));
   const admitted = await page.request.get(fixture.pilotOrigin + '/protected');
   assert.equal(admitted.status(), 200);
   const identity = await admitted.json();

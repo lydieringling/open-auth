@@ -42,7 +42,24 @@ Docker Compose 使用显式环境文件。需要手工查看依赖状态时，�
 
 自动化回归和一次性隔离实操见 [隔离测试](testing.md)。
 
-### 升级到基线 13
+### 升级到基线 16
+
+现有本地库先停网关和工作器并备份。以下示例从基线 15 执行 [026](../schemas/mysql/026_member_sharing.sql)。基线 13、14 先按顺序补齐缺少的 024、025。原显示名通知将转换成无值水位，需按新协议启用资料订阅。新建库可直接使用 `setup.ps1`。
+
+```powershell
+Import-Module ./scripts/dev/environment.psm1
+$envFile = Get-DevelopmentEnvPath ''
+$compose = Get-DevelopmentComposeArgs $envFile
+Invoke-WithDevelopmentEnvironment $envFile {
+    param($settings)
+    $mysql = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot --default-character-set=utf8mb4 "$@"'
+    Get-Content -LiteralPath ./schemas/mysql/026_member_sharing.sql -Raw -Encoding utf8 |
+        & docker @compose exec -T mysql sh -c $mysql mysql $settings['OPEN_AUTH_DEV_DATABASE']
+    if ($LASTEXITCODE -ne 0) { throw 'MySQL migration 026 failed.' }
+}
+```
+
+### 基线 13 的头像字段升级
 
 现有本地库先停网关和工作器并备份。确认 MySQL 基线为 12 后，从仓库根目录在开发 Compose 环境执行 [023](../schemas/mysql/023_subject_avatar.sql)。它只增加默认关闭的头像授权，不改变原有显示名和时区授权。新建库直接使用 `setup.ps1`。
 
@@ -72,7 +89,7 @@ Invoke-WithDevelopmentEnvironment $envFile {
 }
 ```
 
-基线 10 的开发库先用旧网关核对登记，分类或注销非终态 `legacy` 登记，再执行 021。基线 11 停止网关和目录工作器并备份后执行 022，已有业务库应用对应目录升级。基线 12 再执行 023。基线 13 就绪后，用与 `start.ps1` 相同的环境执行只读预检。 [P-08 配套发布](../schemas/README.md#p-08-配套发布与回退)
+基线 10 的开发库先用旧网关核对登记，分类或注销非终态 `legacy` 登记，再执行 021。基线 11 停止网关和目录工作器并备份后执行 022，已有业务库应用对应目录升级。基线 12、13、14 分别执行 023、024、025，逐步核对。基线 15 再执行 026。基线 16 就绪后，用与 `start.ps1` 相同的环境执行只读预检。 [P-08 配套发布](../schemas/README.md#p-08-配套发布与回退)
 
 ```powershell
 Import-Module ./scripts/dev/environment.psm1

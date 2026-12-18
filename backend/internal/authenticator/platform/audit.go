@@ -27,7 +27,18 @@ type AuditFilter struct {
 	Export          bool
 }
 
+// Only disclose the field implied by an audited action. Historical aggregate
+// updates cannot reliably identify the fields that actually changed.
+var auditField = map[string]string{
+	"profile_employee_number": "employee_number", "profile_display_name": "display_name",
+	"cross_base_display_name": "display_name", "profile_phone": "phone", "profile_time_zone": "time_zone",
+	"profile_avatar": "avatar", "change_hire_date": "hire_date", "change_login_alias": "login_alias",
+	"change_password": "password", "set_email": "email", "membership_position": "position",
+	"organization_roster_visibility": "roster_open",
+}
+
 type AuditEntry struct {
+	Field        string     `json:"field,omitempty"`
 	ID           uuid.UUID  `json:"id"`
 	At           time.Time  `json:"occurred_at"`
 	Actor        *uuid.UUID `json:"actor_id,omitempty"`
@@ -134,6 +145,7 @@ func (p *Service) AuditPage(ctx context.Context, a session.Actor, filter AuditFi
 		if !a.System {
 			e.Request = nil
 		}
+		e.Field = auditField[e.Action]
 		page.Data = append(page.Data, e)
 	}
 	err = rows.Err()

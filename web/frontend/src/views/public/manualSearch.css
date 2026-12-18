@@ -1,0 +1,9 @@
+::highlight(manual-match) {
+  background-color: #ffedaa;
+  color: #362709;
+}
+::highlight(manual-current) {
+  background-color: #ffac54;
+  color: #261300;
+  text-decoration: underline;
+}

@@ -39,6 +39,8 @@ func BusinessError(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, authenticator.ErrStaleEpoch.Error()
 	case errors.Is(err, authenticator.ErrForbidden):
 		status, code = http.StatusForbidden, "ACCESS_DENIED"
+	case errors.Is(err, authenticator.ErrSessionPolicyMismatch), errors.Is(err, authenticator.ErrSessionPolicyUnsupported):
+		status, code = http.StatusForbidden, err.Error()
 	case errors.Is(err, authenticator.ErrSession):
 		status, code = http.StatusUnauthorized, "SESSION_REQUIRED"
 	case errors.Is(err, engine.ErrInput):
@@ -49,6 +51,8 @@ func BusinessError(w http.ResponseWriter, err error) {
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, authenticator.ErrLastDuty):
 		status, code = http.StatusConflict, "LAST_ADMINISTRATOR"
+	case errors.Is(err, authenticator.ErrEmployeeNumberTaken):
+		status, code = http.StatusConflict, "EMPLOYEE_NUMBER_TAKEN"
 	case errors.Is(err, authenticator.ErrConflict):
 		status, code = http.StatusConflict, "CONFLICT"
 	case errors.Is(err, engine.ErrRateLimit):

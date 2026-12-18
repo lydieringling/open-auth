@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
@@ -21,6 +22,16 @@ const (
 )
 
 type Authority struct{ DB *sql.DB }
+
+// RecordLogin runs under LockAccount only when a new SSO session is created.
+func (Authority) RecordLogin(ctx context.Context, tx *sql.Tx, id, sid uuid.UUID, at time.Time) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE sso_session SET previous_login_at=(SELECT last_login_at FROM account WHERE id=?)
+ WHERE sid=? AND account_id=?`, id[:], sid[:], id[:]); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE account SET last_login_at=? WHERE id=?", at, id[:])
+	return err
+}
 
 func (a Authority) FindLogin(ctx context.Context, name string) (uuid.UUID, error) {
 	var id uuid.UUID

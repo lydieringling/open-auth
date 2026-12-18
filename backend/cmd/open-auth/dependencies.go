@@ -24,7 +24,7 @@ import (
 	"open-auth/internal/engine"
 )
 
-const schemaBaseline = 13
+const schemaBaseline = 16
 
 type dependencies struct {
 	db           *sql.DB

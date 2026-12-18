@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/config/secret"
@@ -43,6 +44,7 @@ type currentPolicy struct {
 	accountActive, eligible bool
 	stream                  uuid.UUID
 	sequence, cutoff        uint64
+	sessionPolicy           authenticator.SessionPolicy
 }
 
 func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvidence) (currentPolicy, error) {
@@ -60,12 +62,12 @@ func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvide
 		return p, err
 	}
 	const query = `SELECT d.stream_epoch,d.committed_seq,GREATEST(d.instant_cutoff,COALESCE(s.instant_cutoff,0)),
-		` + entitlement.RegistrationAvailable + `,r.base_id
+		` + entitlement.RegistrationAvailable + `,r.base_id,r.session_policy
 		FROM app_registration r JOIN delivery_progress d ON d.registration_id=r.id JOIN organization o ON o.id=r.base_id
 		LEFT JOIN app_subject s ON s.registration_id=r.id AND s.account_id=? WHERE r.id=?`
 	var enabled sql.NullBool
 	var base uuid.UUID
-	err = tx.QueryRowContext(ctx, query, b.AccountID[:], b.RegistrationID[:]).Scan(&p.stream, &p.sequence, &p.cutoff, &enabled, &base)
+	err = tx.QueryRowContext(ctx, query, b.AccountID[:], b.RegistrationID[:]).Scan(&p.stream, &p.sequence, &p.cutoff, &enabled, &base, &p.sessionPolicy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, engine.ErrGrant
 	}
@@ -129,6 +131,9 @@ func (g *Gate) CheckRefresh(ctx context.Context, original string, prepared engin
 	p, err := g.lockPolicy(ctx, tx, b)
 	if err != nil {
 		return err
+	}
+	if p.sessionPolicy == authenticator.AutonomousSessions {
+		return engine.ErrGrant
 	}
 	b, err = g.engine.RefreshEvidence(ctx, tx, refreshID)
 	if err != nil {

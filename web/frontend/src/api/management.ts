@@ -64,12 +64,20 @@ export interface Approval {
     retained_truncated?: boolean; bootstrap_membership?: boolean;
   };
 }
+export type SessionPolicy = 'managed' | 'autonomous';
+export const autonomousCredentialMaxTtl = 2592000;
+
 export interface Application {
   id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string;
   base_name: string;
   version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
   launch_uri?: string;
-  sync_display_name: boolean; sync_avatar?: boolean; sync_time_zone: boolean; credential_version: string; oidc_secret_version: string;
+  session_policy: SessionPolicy;
+  member_sharing?: {
+    profile_events: boolean; history_events: boolean; history_org_ids: string[];
+    history_from?: string; history_until?: string;
+  };
+  sync_display_name: boolean; sync_avatar?: boolean; sync_time_zone: boolean; sync_employee_number?: boolean; credential_version: string; oidc_secret_version: string;
 }
 export interface Source {
   id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string;
@@ -78,7 +86,8 @@ export interface Source {
 export interface PersonalApplication {
   id: string; name: string; state: string; available: boolean; base_member: boolean; base_duty: boolean;
   base_id: string; base_name: string;
-  quick_login: boolean;
+  quick_login: boolean; entry_url?: string;
+  session_policy: SessionPolicy;
   unavailable_reason?: string; has_logo?: boolean; branding_version?: string;
   sources: { id: string; kind: string; organization: string }[];
 }
@@ -93,9 +102,10 @@ export interface Result {
   };
 }
 
-export interface Profile { display_name: string; phone: string | null; has_avatar: boolean; version: string; time_zone: string; hire_date: string | null }
+export interface Profile { employee_number?: string | null; previous_login_at?: string | null; display_name: string; phone: string | null; has_avatar: boolean; version: string; time_zone: string; hire_date: string | null }
 export interface Delivery {
   state: string; credential_expires_at?: string; close_at?: string; stream_epoch: string;
+  session_policy: SessionPolicy;
   committed_seq: string; materialized_seq: string; delivered_seq: string; acked_seq: string;
   event_acked_seq: string; reconciled_seq: string;
   needs_reconcile: boolean; oldest_pending_at?: string; unconfirmed_closure: boolean;
@@ -104,13 +114,14 @@ export interface Delivery {
 export const mappingModes = ['complete', 'partial'] as const;
 export type MappingMode = typeof mappingModes[number];
 export interface ApplicationDirectoryPolicy {
-  mapping_mode: MappingMode | 'legacy'; permission: 'none' | 'mirror' | 'lookup'; local_accounts: 'disabled' | 'maintenance' | 'unmapped';
+  mapping_mode: MappingMode | 'legacy'; permission: 'none' | 'mirror' | 'lookup'; local_accounts: 'disabled' | 'maintenance' | 'unmapped' | 'all';
   scope_version: string; epoch: string; ready: boolean; root_ids: string[]; include_duties: boolean;
   include_positions: boolean; include_hire_date: boolean; mapping_ready: boolean;
   snapshot_watermark?: string; source_ack: string; source_pending: string; acked_seq: string; delivered_seq: string;
   lag_seconds: number; last_ack_at?: string;
 }
 export interface AuditEntry {
+  field?: string;
   id: string; occurred_at: string; actor_id?: string; subject_id?: string; scope_org_id?: string;
   registration_id?: string; action: string; outcome: 'success' | 'denied' | 'error'; result_code: string;
   operation_id?: string; request_id?: string;

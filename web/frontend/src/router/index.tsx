@@ -189,10 +189,7 @@ const router = login || logout || notFound ? undefined : createBrowserRouter(cre
               <Route path="account/audit" element={<Audit />} />
               <Route path="account/requests/:requestId?" element={<Approvals />} />
               <Route path="account/messages/:messageId?" element={<Messages />} />
-              <Route path="account/organizations/:orgId?">
-                <Route index element={<OrganizationBrowser />} />
-                <Route path="members" element={<OrganizationBrowser />} />
-              </Route>
+              <Route path="account/organizations/:orgId?/members?" element={<OrganizationBrowser />} />
               <Route path="account/applications" element={<PersonalApplications />} />
               <Route path="orgs" element={<OrganizationPicker />} />
               <Route path="orgs/:actingOrgId" element={<OrganizationWorkspace />}>

@@ -9,10 +9,11 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../api/client';
-import errors from '../../i18n/zh-CN/errors';
+import { i18n } from '../../i18n';
+import type { CustomTypeOptions } from 'i18next';
 import CopyValue from './CopyValue';
 
-type ErrorCode = keyof typeof errors.codes;
+type ErrorCode = keyof CustomTypeOptions['resources']['errors']['codes'];
 
 const statusCodes: Partial<Record<number, ErrorCode>> = {
   401: 'SESSION_REQUIRED',
@@ -24,7 +25,7 @@ const statusCodes: Partial<Record<number, ErrorCode>> = {
 };
 
 function errorCode({ code, status }: ApiError): ErrorCode | undefined {
-  return code && Object.hasOwn(errors.codes, code) ? code as ErrorCode : statusCodes[status];
+  return code && Object.hasOwn(i18n.getResourceBundle(i18n.resolvedLanguage ?? i18n.language, 'errors').codes, code) ? code as ErrorCode : statusCodes[status];
 }
 
 export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {

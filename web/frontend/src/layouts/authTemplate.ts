@@ -25,7 +25,7 @@ export const AuthContainer = styled(Stack)(({ theme }) => ({
   minHeight: '100%',
   position: 'relative',
   isolation: 'isolate',
-  padding: theme.spacing(2),
+  padding: theme.spacing(2, 2, 4),
   [theme.breakpoints.up('sm')]: {
     padding: theme.spacing(4),
   },

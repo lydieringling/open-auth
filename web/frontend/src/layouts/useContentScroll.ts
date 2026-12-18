@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, type UIEvent } from 'react';
 import { useLocation, useNavigationType } from 'react-router';
 
 export default function useContentScroll() {
-  const { key, hash } = useLocation();
+  const { key, hash, pathname } = useLocation();
   const navigation = useNavigationType();
   const main = useRef<HTMLElement>(null);
   const positions = useRef(new Map<string, number>());
+  const tree = /^\/account\/organizations(?:\/|$)/.test(pathname);
+  const wasTree = useRef(tree);
   const previousKey = useRef(key);
   const restoring = useRef(false);
 
@@ -14,6 +16,9 @@ export default function useContentScroll() {
     if (!viewport) return;
     const moved = previousKey.current !== key;
     previousKey.current = key;
+    const local = tree && wasTree.current;
+    wasTree.current = tree;
+    if (local && !hash && window.matchMedia('(min-width: 900px)').matches) return;
     const saved = navigation === 'POP' ? positions.current.get(key) : undefined;
     let anchor = '';
     try {
@@ -68,7 +73,7 @@ export default function useContentScroll() {
       interruptions.abort();
       cancelAnimationFrame(frame);
     };
-  }, [hash, key, navigation]);
+  }, [hash, key, navigation, tree]);
 
   function onScroll(event: UIEvent<HTMLElement>) {
     if (!restoring.current) positions.current.set(key, event.currentTarget.scrollTop);

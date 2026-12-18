@@ -18,8 +18,7 @@ import { TreeItem, treeItemClasses } from '@mui/x-tree-view/TreeItem';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { get } from '../../api/client';
-import { mappingModes, EMPTY_ID, scoped, type Application, type ApplicationDirectoryPolicy, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
-import CursorControls from '../../components/common/CursorControls';
+import { autonomousCredentialMaxTtl, mappingModes, EMPTY_ID, scoped, type Application, type ApplicationDirectoryPolicy, type Delivery, type DirectoryPage, type Organization, type Result, type SessionPolicy, type Source } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
@@ -72,9 +71,14 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
   const [base, setBase] = useState('');
   const [state, setState] = useState('');
   const [mappingMode, setMappingMode] = useState('');
+  const [sessionPolicy, setSessionPolicy] = useState<SessionPolicy>('managed');
   const [revision, setRevision] = useState(0);
+  const autonomous = sessionPolicy === 'autonomous';
   useEffect(() => {
-    if (!creating) setMappingMode('');
+    if (!creating) {
+      setMappingMode('');
+      setSessionPolicy('managed');
+    }
   }, [creating]);
   const query = useResource<Application[]>(kind === 'organization' ? scoped('registrations', actingOrgId) : null);
   const page = useCursorPage<Application>(kind === 'system' && !creating
@@ -92,15 +96,24 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
                 base_id: noneOrId(data, 'base'), app_key: text(data, 'key'), name: text(data, 'name'),
                 client_id: text(data, 'client'), audience: text(data, 'audience'), redirect_uri: text(data, 'redirect'),
                 launch_uri: text(data, 'launch').trim() || null,
-                mapping_mode: mappingMode,
+                mapping_mode: mappingMode, session_policy: sessionPolicy,
                 ttl_seconds: Number(text(data, 'ttl')), reason: text(data, 'reason'),
               })}>
               <OrganizationSelect key={revision} label={label('base')} name="base" required path={organizationCandidates('register_application')} />
               <Field label={t('applications.directory.mode')} name="mapping_mode" select required value={mappingMode}
-                onChange={(event) => setMappingMode(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+                onChange={(event) => {
+                  setMappingMode(event.target.value);
+                  if (event.target.value !== 'partial') setSessionPolicy('managed');
+                }} slotProps={{ select: { displayEmpty: true } }}>
                 <MenuItem value="" disabled>{t('applications.directory.selectMode')}</MenuItem>
                 {mappingModes.map((value) => option(value, t(`applications.directory.${value}`)))}
               </Field>
+              <Field label={t('applications.sessionPolicy.label')} select value={sessionPolicy}
+                onChange={(event) => setSessionPolicy(event.target.value as SessionPolicy)}>
+                {option('managed', t('applications.sessionPolicy.managed'))}
+                <MenuItem value="autonomous" disabled={mappingMode !== 'partial'}>{t('applications.sessionPolicy.autonomous')}</MenuItem>
+              </Field>
+              <Typography variant="body2" color="text.secondary">{t(autonomous ? 'applications.sessionPolicy.scope' : 'applications.sessionPolicy.selection')}</Typography>
               <Field label={t('applications.fields.key')} name="key" required />
               <Field label={t('applications.fields.displayName')} name="name" required />
               <Field label={t('applications.fields.clientId')} name="client" required />
@@ -109,7 +122,8 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
               <Field label={t('applications.fields.launchUri')} type="url" name="launch" helperText={t('applications.fields.launchHint')}
                 slotProps={{ htmlInput: { maxLength: 2048 } }} />
               <Field label={t('applications.fields.credentialTtl')} type="number" name="ttl" required defaultValue={86400}
-                slotProps={{ htmlInput: { min: 1, max: 4294967295 } }} />
+                helperText={autonomous ? t('applications.sessionPolicy.credentialTtl') : undefined}
+                slotProps={{ htmlInput: { min: 1, max: autonomous ? autonomousCredentialMaxTtl : 4294967295 } }} />
               <NoteField />
             </MutationForm>
         )}
@@ -130,7 +144,7 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
       </Stack>}
       <RecordsGrid rows={(kind === 'system' ? page.data?.data : query.data) ?? emptyApplications}
         loading={list.loading} error={list.error} onRefresh={refresh}
-        hideFooter={kind === 'system'} paginationModel={kind === 'system' ? { page: 0, pageSize: 50 } : undefined}
+        paging={kind === 'system' ? page : undefined}
         rowPath={(row) => listPath + '/' + row.id}
         columns={[
           { field: 'name', headerName: t('applications.fields.application'), flex: 1, minWidth: 140, renderCell: ({ row }) => (
@@ -149,7 +163,6 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
           <Button component={Link} to="/manual#integration" variant="outlined">{t('public:manual.documents.title')}</Button>
           <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(listPath, { action: 'create' })}>{t('applications.register.title')}</Button>
         </>} />
-      {kind === 'system' && <CursorControls {...page} />}
     </PageContainer>
   );
 }
@@ -162,7 +175,7 @@ async function loadBases(path: string, signal: AbortSignal) {
     bases.push(...page.data);
     cursor = page.next_cursor ?? '';
   } while (cursor);
-  return bases.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  return bases.sort((a, b) => a.name.localeCompare(b.name, document.documentElement.lang));
 }
 
 function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: string; sourceId?: string }) {
@@ -234,6 +247,7 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
                 ...(system ? [
                   { label: t('applications.fields.clientId'), value: app.client_id },
                   { label: t('applications.fields.audience'), value: app.audience },
+                  { label: t('applications.sessionPolicy.label'), value: t(app.session_policy === 'autonomous' ? 'applications.sessionPolicy.autonomous' : 'applications.sessionPolicy.managed') },
                 ] : []),
               ]} />}
               {showSources && <Sources key={app.id} application={app} path={record.path} query={sources} />}
@@ -285,7 +299,7 @@ function SourceRecord({ application, sourceId, appPath, parent, sourcesPath, res
             onClick: () => void navigate(recordPath(path, { action: 'revoke' })),
           }]} />}
           {action && (action === 'revoke' && canRevoke ? <Stack sx={{ maxWidth: '40rem' }}>
-            <Alert severity="warning">{t('applications.sources.revokeWarning')}</Alert>
+            <Alert severity="warning">{t(application.session_policy === 'autonomous' ? 'applications.sessionPolicy.revokeWarning' : 'applications.sources.revokeWarning')}</Alert>
             {source.active_descendants !== undefined && (
               <Typography variant="body2" sx={{ mt: 1, mb: 2 }}>{t('applications.sources.activeDescendants', { count: source.active_descendants })}</Typography>
             )}
@@ -294,7 +308,7 @@ function SourceRecord({ application, sourceId, appPath, parent, sourcesPath, res
               onConflict={query.reload} onSuccess={(value) => {
                 onResult(value); query.reload(); void navigate(path, { replace: true });
               }}>
-              <FormControlLabel control={<Checkbox name="immediate" />} label={t('applications.sources.revokeLastSession')} />
+              {application.session_policy !== 'autonomous' && <FormControlLabel control={<Checkbox name="immediate" />} label={t('applications.sources.revokeLastSession')} />}
               <NoteField />
             </MutationForm>
           </Stack> : <RecordMissing />)}

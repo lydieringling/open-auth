@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/memberactivity"
+	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/engine"
@@ -52,6 +53,9 @@ func (p *Service) SetTimeZone(ctx context.Context, a session.Actor, key string, 
 				return result(a.ID, in.Version), nil
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE account SET time_zone=?,version=version+1 WHERE id=?", in.TimeZone, a.ID[:]); err != nil {
+				return operation.Result{}, err
+			}
+			if err := memberfeed.Profile(ctx, tx, a.ID, []string{"time_zone"}); err != nil {
 				return operation.Result{}, err
 			}
 			log := memberactivity.Log{Operation: op, Actor: a.ID}

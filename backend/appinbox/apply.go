@@ -29,8 +29,6 @@ func (e event) valid() bool {
 		return e.Scope == "registration" && e.Cutoff == nil && e.Subject == ""
 	case "eligibility_changed":
 		return e.Scope == "subject" && e.Subject != "" && e.Cutoff == nil && e.Mode == "normal"
-	case "display_name_changed":
-		return e.Scope == "subject" && e.Subject != "" && e.Cutoff == nil
 	case "access_revoked":
 		return e.Scope == "subject" && e.Subject != "" && e.Mode == "instant" && e.Cutoff != nil && *e.Cutoff == e.Seq
 	case "registration_changed":

@@ -39,6 +39,16 @@ function PolicyForm({ path, app, policy, refresh }: { path: string; app: Applica
   const [revision, setRevision] = useState(0);
   const enabled = permission !== 'none';
   const awaitingReview = mode === 'complete' && policy.mapping_mode === 'partial' && !policy.mapping_ready;
+  if (app.session_policy === 'autonomous') {
+    return <Section title={t('applications.directory.title')}>
+      <RecordFields fields={[
+        { label: t('applications.directory.mode'), value: t('applications.directory.partial') },
+        { label: t('applications.directory.permission'), value: t('applications.directory.none') },
+        { label: t('applications.directory.local'), value: t('applications.directory.all') },
+      ]} />
+      <Alert severity="info">{t('applications.sessionPolicy.scope')}</Alert>
+    </Section>;
+  }
   return <Stack spacing={2}>
     <Section title={t('applications.directory.progress')}>
       <RecordFields fields={[

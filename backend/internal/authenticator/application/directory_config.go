@@ -62,10 +62,13 @@ type directoryState struct {
 	storedRecovery                                  uint64
 }
 
-func initializeDirectory(ctx context.Context, tx *sql.Tx, id uuid.UUID, mode string) error {
+func initializeDirectory(ctx context.Context, tx *sql.Tx, id uuid.UUID, mode string, policy authenticator.SessionPolicy) error {
 	local := "disabled"
 	if mode == appdirectory.CompleteMapping {
 		local = "maintenance"
+	}
+	if policy == authenticator.AutonomousSessions {
+		local = "all"
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO app_directory (registration_id,mapping_mode,root_ids,local_accounts,epoch)
 		VALUES (?,?,JSON_ARRAY(),?,?)`, id[:], mode, local, uuid.Nil[:])
@@ -104,6 +107,9 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 		}
 		if r.state == "closed" || r.due() {
 			return operation.Result{}, authenticator.ErrTerminal
+		}
+		if r.sessionPolicy == authenticator.AutonomousSessions {
+			return operation.Result{}, authenticator.ErrSessionPolicyUnsupported
 		}
 		if r.version != in.Version {
 			return operation.Result{}, authenticator.ErrVersion
@@ -214,6 +220,9 @@ func (p *Service) AdminDirectory(ctx context.Context, a session.Actor, id uuid.U
 	}
 	out = DirectoryAdminView{DirectoryStatus: d.DirectoryStatus, Roots: d.roots, Duties: d.duties, Positions: d.positions, HireDate: d.hireDate,
 		MappingReady: d.mappingReady(r.credentialVersion), SourceAck: d.sourceAck}
+	if r.sessionPolicy == authenticator.AutonomousSessions {
+		return out, tx.Commit()
+	}
 	err = tx.QueryRowContext(ctx, `SELECT (SELECT snapshot_watermark FROM app_directory WHERE registration_id=?),
 		GREATEST(high_seq,?)-?,COALESCE((SELECT GREATEST(0,TIMESTAMPDIFF(SECOND,committed_at,UTC_TIMESTAMP(6)))
 		FROM directory_outbox WHERE seq>? ORDER BY seq LIMIT 1),0) FROM directory_clock WHERE singleton=1`,
@@ -311,6 +320,9 @@ func (p *Service) ConfirmMappingReview(ctx context.Context, raw string, in Mappi
 		return MappingReview{}, engine.ErrInput
 	}
 	return directoryCall(ctx, p, raw, "mapping_review", "", sql.LevelReadCommitted, func(tx *sql.Tx, d directoryState) (MappingReview, error) {
+		if d.LocalAccounts == "all" {
+			return MappingReview{}, authenticator.ErrSessionPolicyUnsupported
+		}
 		if d.MappingMode != appdirectory.PartialMapping || in.Version != d.ScopeVersion {
 			return MappingReview{}, authenticator.ErrVersion
 		}

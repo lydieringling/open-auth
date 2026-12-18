@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 13。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
+MySQL 基线版本 16。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -27,6 +27,9 @@ MySQL 基线版本 13。使用 MySQL 8.4 / InnoDB，空库按清单运行，最�
 | [021](mysql/021_organization_source.sql) | A 名册、职能、可见性、映射模式和时区 | `membership_revision`、`position_entry`、`position_assignment` 及账号、组织、登记、快登和目录扩展 |
 | [022](mysql/022_member_information.sql) | A 入职日期与成员知情 | `member_activity`，以及 `account`、`app_directory`、`platform_message`、`platform_notification_event`、`credential_action` 扩展 |
 | [023](mysql/023_subject_avatar.sql) | A 主体头像授权 | `app_registration.sync_avatar`，默认关闭 |
+| [024](mysql/024_autonomous_sessions.sql) | A 登记会话策略 | `app_registration.session_policy` 和 `app_directory.local_accounts` |
+| [025](mysql/025_employee_and_login.sql) | A 员工编号和 SSO 登录时间 | 全局可空唯一编号、登记授权、账号最近登录与会话上次登录快照 |
+| [026](mysql/026_member_sharing.sql) | A 成员订阅 | member_feed、member_feed_event、member_feed_barrier，合并显示名变更 |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 | [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
 | [MongoDB 003](mongo/003_avatar_thumbnail.js) | P-09 授权名单头像 | `avatar_blob.thumbnail_jpeg`，可选 |
@@ -54,7 +57,16 @@ MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版�
 9. 对版本 10 完成登记预检，执行 [021](mysql/021_organization_source.sql)，核对版本 11 和原配对数据。空库及已有账户的时区默认为 `Etc/GMT-8`，原直属关系以迁移录入时刻和原业务有效期登记首版。首次开放名单和职位字段须显式授权。
 10. 对版本 11 执行 [022](mysql/022_member_information.sql)，核对版本 12、入职日期和历史本人审计。新字段授权默认关闭。
 11. 对版本 12 执行 [023](mysql/023_subject_avatar.sql)，核对版本 13 和各登记的展示字段授权。
-12. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+12. 对版本 13 执行 [024](mysql/024_autonomous_sessions.sql)，核对版本 14。旧登记的策略为 `managed`，其目录策略和交付水位沿用原值。
+13. 对版本 14 执行 [025](mysql/025_employee_and_login.sql)，检查版本 15、唯一索引及默认关闭的字段授权。升级前的登录时间不回填。回退须停写，保留新数据副本后恢复升级前备份及对应构建，核对配对标识。只修改版本号无法回退。
+14. 对版本 15 停网关及工作器并备份，执行 [026](mysql/026_member_sharing.sql)，核对版本 16。无默认订阅，原显示名变更在发件箱和收件箱中原序号转换为无值水位。依赖该通知的应用开启资料订阅并重建。回退需停写恢复升级前备份与旧构建，保留升级后数据副本。
+15. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+
+### 应用会话策略升级与回退
+
+停止网关与写入任务，保留基线 13 的配套网关、前端、配置与数据库备份。在单个 MySQL 会话运行 [024](mysql/024_autonomous_sessions.sql)，首次错误即停止。脚本可重跑。基线 14 启动后先核对旧登记的准入、续期和交付，再创建自治试点登记。头像库、组织目录投影及严格模式的消费者沿用其配对配置。
+
+回退前先暂停自治登记并关闭业务应用的统一登录入口，待在途事务完成或过期。按应用策略处置已建立的业务会话。隔离写入后，在独立库恢复基线 13 配对备份与原成套构建。核对恢复点后的冻结、授权撤销、凭证变化和原消费者水位，再恢复入口。自治登记和凭据须在重新启用试点时重新发放。
 
 ### 业务展示字段升级
 

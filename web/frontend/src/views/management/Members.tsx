@@ -11,7 +11,6 @@ import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EMPTY_ID, scoped, type Member, type MemberDetail, type OrganizationCandidate, type OrganizationDetail, type Result } from '../../api/management';
-import CursorControls from '../../components/common/CursorControls';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
@@ -241,7 +240,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
       </Box>
       {csv.error !== undefined && <Failure error={csv.error} />}
       <RecordsGrid rows={accounts.data?.data ?? empty} loading={accounts.loading} error={accounts.error} onRefresh={accounts.reload}
-        hideFooter initialState={hiddenIdentifiers} paginationModel={{ page: 0, pageSize: 50 }} rowPath={(row) => path + '/' + row.id}
+        initialState={hiddenIdentifiers} paging={{ ...accounts, loading: accounts.loading || name.pending }} rowPath={(row) => path + '/' + row.id}
         columns={[
           userColumn<Member>(t(global ? 'organizations.columns.user' : 'organizations.columns.member')),
           { field: 'state', headerName: t('fields.state'), minWidth: 118, renderCell: ({ row }) => (
@@ -271,7 +270,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
             <Button variant="contained" startIcon={<PersonAddOutlined />} component={Link} to={recordPath(path, { action: 'create' })}>{t('organizations.actions.createAccount')}</Button>
           )}
         </>} />
-      <CursorControls {...accounts} loading={accounts.loading || name.pending} />
     </Stack>
   );
 

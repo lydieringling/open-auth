@@ -297,7 +297,7 @@ export default function Approvals() {
             {t(personal ? 'approvals.noPersonalRequests' : 'approvals.emptyResults')}
           </Alert>}
           {compact ? <Resource query={{ ...listQuery, data: listQuery.data === undefined ? undefined : rows }}>{() => (
-            <Stack component="ul" spacing={1.5} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+            <Stack ref={listQuery.listStart} component="ul" spacing={1.5} sx={{ m: 0, p: 0, listStyle: 'none' }}>
               {rows.map((row) => <Card key={getRowId(row)} component="li" variant="outlined">
                 <CardContent>
                   <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
@@ -313,9 +313,9 @@ export default function Approvals() {
                 </CardContent>
               </Card>)}
             </Stack>
-          )}</Resource> : (rows.length > 0 || listQuery.loading || listQuery.error !== undefined) &&
+          )}</Resource> :
             <RecordsGrid rows={rows} getRowId={getRowId} loading={listQuery.loading} error={listQuery.error} onRefresh={listQuery.reload} rowPath={approvalPath}
-              hideFooter paginationModel={{ page: 0, pageSize: 50 }}
+              paging={listQuery}
               columns={[
                 { field: 'kind', headerName: t('fields.requestType'), minWidth: 120, valueFormatter: label },
                 { field: 'organization', headerName: t('fields.targetOrganization'), flex: 1, minWidth: 130 },
@@ -330,8 +330,8 @@ export default function Approvals() {
                 ]),
                 recordActions(t('fields.actions'), actionsFor),
               ]} />}
-          {listQuery.error && listQuery.first && <Button onClick={listQuery.first}>{t('approvals.firstPage')}</Button>}
-          <CursorControls {...listQuery} />
+          {compact && listQuery.error && listQuery.first && <Button onClick={listQuery.first}>{t('approvals.firstPage')}</Button>}
+          {compact && <CursorControls {...listQuery} />}
         </>}
       </Stack>
     </PageContainer>

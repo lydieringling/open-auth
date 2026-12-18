@@ -45,6 +45,7 @@ func TestSubjectDisplayFields(t *testing.T) {
 	appCall(t, s, other.AppCredential, "GET", path, nil, nil, 404)
 
 	// Check the exact projection so nulls, private identifiers and full images cannot slip through.
+	clientEnabled := true
 	check := func(eligible bool, name, zone string, avatar bool) {
 		t.Helper()
 		var out map[string]any
@@ -53,6 +54,12 @@ func TestSubjectDisplayFields(t *testing.T) {
 			t.Fatal("unexpected subject status")
 		}
 		want := 3
+		if eligible && clientEnabled {
+			want++
+			if out["account_kind"] != "standard" {
+				t.Fatal("missing standard account type")
+			}
+		}
 		for field, expected := range map[string]string{"display_name": name, "time_zone": zone} {
 			if expected != "" {
 				want++
@@ -95,8 +102,10 @@ func TestSubjectDisplayFields(t *testing.T) {
 	check(true, me.Display, me.TimeZone, false)
 	s.avatars = avatars
 	s.rebuild(t)
+	clientEnabled = false
 	sqlExec(t, s.db, "UPDATE oidc_client SET enabled=FALSE WHERE registration_id=?", app.ID[:])
 	check(true, "", "", false)
+	clientEnabled = true
 	sqlExec(t, s.db, "UPDATE oidc_client SET enabled=TRUE WHERE registration_id=?", app.ID[:])
 	f.freeze(t, true, 200)
 	check(false, "", "", false)

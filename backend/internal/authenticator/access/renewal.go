@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
@@ -45,6 +46,13 @@ func (g *Gate) Renew(ctx context.Context, credential, reference string) (Admissi
 	if err != nil {
 		return out, err
 	}
+	var policy authenticator.SessionPolicy
+	if err := tx.QueryRowContext(ctx, "SELECT session_policy FROM app_registration WHERE id=?", reg[:]).Scan(&policy); err != nil {
+		return out, err
+	}
+	if policy == authenticator.AutonomousSessions {
+		return out, authenticator.ErrSessionPolicyUnsupported
+	}
 	old, err := g.lookupAdmission(ctx, tx, reference)
 	if err != nil {
 		return out, err
@@ -79,7 +87,8 @@ func (g *Gate) Renew(ctx context.Context, credential, reference string) (Admissi
 		return out, engine.ErrGrant
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	out = Admission{Issuer: issuer, Subject: subject, RegistrationID: reg.String(), StreamEpoch: p.stream.String(), Sequence: p.sequence, ConfirmedAt: now, ExpiresAt: now.Add(12 * time.Hour)}
+	out = Admission{Issuer: issuer, Subject: subject, RegistrationID: reg.String(), SessionPolicy: p.sessionPolicy,
+		StreamEpoch: p.stream.String(), Sequence: p.sequence, ConfirmedAt: now, ExpiresAt: now.Add(12 * time.Hour)}
 	var id, epoch uuid.UUID
 	var fingerprintVersion uint16
 	var derived bool

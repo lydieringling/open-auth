@@ -75,7 +75,7 @@ export default function ActivationQueue() {
       </Typography>}
       {!queue.loading && !queue.error && !rows.length && <Alert severity="info">{t('approvals.emptyActivations')}</Alert>}
       {compact ? <Resource query={queue}>{() => (
-        <Stack component="ul" spacing={1.5} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+        <Stack ref={queue.listStart} component="ul" spacing={1.5} sx={{ m: 0, p: 0, listStyle: 'none' }}>
           {rows.map((row) => <Card component="li" variant="outlined" key={row.id}>
             <CardContent>
               <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
@@ -90,10 +90,10 @@ export default function ActivationQueue() {
             </CardContent>
           </Card>)}
         </Stack>
-      )}</Resource> : (rows.length > 0 || queue.loading || queue.error !== undefined) &&
+      )}</Resource> :
         <RecordsGrid rows={rows} loading={queue.loading} error={queue.error} onRefresh={queue.reload}
         rowPath={detailPath}
-        hideFooter paginationModel={{ page: 0, pageSize: 50 }} columns={[
+        paging={queue} columns={[
           userColumn<PendingActivation>(t(system ? 'organizations.columns.user' : 'organizations.columns.member')),
           { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 145 },
           { field: 'activation_state', headerName: t('approvals.activationState'), minWidth: 140,
@@ -106,7 +106,7 @@ export default function ActivationQueue() {
           recordActions<PendingActivation>(t('fields.actions'), (row) => [{ id: 'activate', icon: <KeyOutlined />,
             label: t(row.channel ? 'approvals.resendActivation' : 'organizations.dialog.activate'), onClick: () => void navigate(detailPath(row)) }]),
         ]} />}
-      <CursorControls {...queue} />
+      {compact && <CursorControls {...queue} />}
     </Stack>
   </PageContainer>;
 }

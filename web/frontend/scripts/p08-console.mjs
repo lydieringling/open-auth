@@ -173,12 +173,34 @@ try {
 
   await scopedAudit.goto(origin + '/system/audit');
   await scopedAudit.locator('input[name=action]').fill('p09_audit_page_fixture');
-  await scopedAudit.getByRole('gridcell', { name: 'p09_audit_page_fixture', exact: true }).first().waitFor();
+  await scopedAudit.getByRole('gridcell', { name: '未识别的操作（p09_audit_page_fixture）', exact: true }).first().waitFor();
+  const size = scopedAudit.locator('.MuiDataGrid-footerContainer').getByRole('combobox', { name: /每页条数/ });
+  await scopedAudit.getByText('第 1 页 · 本页 10 条').waitFor();
+  assert.equal(await size.innerText(), '10');
+  await asButton(scopedAudit, '下一页').click();
+  await scopedAudit.getByText('第 2 页 · 本页 10 条').waitFor();
+  await asButton(scopedAudit, '首页').click();
+  await scopedAudit.getByText('第 1 页 · 本页 10 条').waitFor();
+  await size.click();
+  await scopedAudit.getByRole('option', { name: '50', exact: true }).click();
   await scopedAudit.getByText('已载入 50 条审计记录', { exact: true }).waitFor();
+  await scopedAudit.setViewportSize({ width: 1024, height: 430 });
+  const grid = scopedAudit.getByRole('grid');
+  await grid.locator('.MuiDataGrid-row').nth(4).waitFor();
+  await scopedAudit.waitForFunction(() => {
+    const viewport = document.querySelector('.MuiDataGrid-virtualScroller');
+    const fifth = document.querySelectorAll('.MuiDataGrid-row')[4];
+    const bar = document.querySelector('.MuiDataGrid-scrollbar--horizontal');
+    return fifth && fifth.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom - (bar?.offsetHeight ?? 0) + 1;
+  });
   await asButton(scopedAudit, '下一页').click();
   await scopedAudit.getByText('已载入 1 条审计记录', { exact: true }).waitFor();
   await asButton(scopedAudit, '上一页').click();
   await scopedAudit.getByText('已载入 50 条审计记录', { exact: true }).waitFor();
+  await size.click();
+  await scopedAudit.getByRole('option', { name: '100', exact: true }).click();
+  await scopedAudit.getByText('第 1 页 · 本页 51 条').waitFor();
+  assert(await asButton(scopedAudit, '下一页').isDisabled());
   assert.deepEqual(errors, []);
   console.log('A02/A05/A06 visible-session polling, desktop and 320px preview, focus and dismissal, read status, personal audit link and cross-base gates passed');
   console.log('R03 both same-name registration IDs are visible in the inbox and audit details');

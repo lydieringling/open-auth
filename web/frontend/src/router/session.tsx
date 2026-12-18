@@ -52,7 +52,14 @@ export function useSession() {
 
 export function PlatformSession() {
   const { pathname, key } = useLocation();
-  const current = useResource<Me>('/management/me', undefined, pathname);
+  const browsing = matchPath('/account/organizations/*', pathname);
+  const current = useResource<Me>('/management/me', undefined, browsing ? '/account/organizations' : pathname);
+  const lastPath = useRef(pathname);
+  const verify = useEffectEvent(() => current.reload());
+  useEffect(() => {
+    if (lastPath.current !== pathname && browsing && matchPath('/account/organizations/*', lastPath.current)) verify();
+    lastPath.current = pathname;
+  }, [pathname, browsing]);
   const emailCode = useMailCode(pathname === '/credentials/email');
   const [expired, setExpired] = useState(false);
   const [timeZone, setTimeZone] = useState<{ zone: string; version: string; scope: string }>();

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -148,7 +149,10 @@ func RecordMembership(ctx context.Context, tx *sql.Tx, id uuid.UUID, change Memb
 		SELECT m.id,COALESCE((SELECT MAX(v.version) FROM membership_revision v WHERE v.membership_id=m.id),0)+1,
 			m.started_at,m.ended_at,UTC_TIMESTAMP(6),?,?,?,? FROM membership m WHERE m.id=?`,
 		dbx.NullableID(change.Actor), dbx.NullableID(change.Operation), change.Source, change.Reason, id[:])
-	return err
+	if err != nil {
+		return err
+	}
+	return memberfeed.History(ctx, tx, id)
 }
 
 func EffectiveAdmins(ctx context.Context, tx *sql.Tx, org, except uuid.UUID) (int, error) {

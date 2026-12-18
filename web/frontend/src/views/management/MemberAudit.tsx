@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -23,7 +23,6 @@ import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useActivityActionLabel } from '../../i18n/useMessageLabel';
-import management from '../../i18n/zh-CN/management';
 import { useSession } from '../../router/session';
 import { resolveLocalTime, type LocalTime } from '../../time/calendar';
 import { useAccountTime } from '../../time/useAccountTime';
@@ -32,7 +31,10 @@ const endpoint = '/profile/audit';
 const categories = ['identity', 'credential', 'organization', 'permission', 'approval', 'status'] as const;
 
 export default function MemberAudit({ id, listPath }: { id?: string; listPath: string }) {
-  return id ? <Detail key={id} id={id} listPath={listPath} /> : <AuditList listPath={listPath} />;
+  return <>
+    <Activity mode={id ? 'hidden' : 'visible'}><AuditList listPath={listPath} /></Activity>
+    {id && <Detail key={id} id={id} />}
+  </>;
 }
 
 function AuditList({ listPath }: { listPath: string }) {
@@ -48,7 +50,7 @@ function AuditList({ listPath }: { listPath: string }) {
   const reversed = Boolean(from && to && Date.parse(from) > Date.parse(to));
   const invalid = reversed || Boolean((fromInput.value && !from) || (toInput.value && !to));
   const params = new URLSearchParams({ ...(category && { category }), ...(from && { from }), ...(to && { to }) });
-  const page = useCursorPage<MemberAuditEntry>(invalid ? null : endpoint + (params.size ? '?' + params : ''));
+  const page = useCursorPage<MemberAuditEntry>(invalid ? null : endpoint + (params.size ? '?' + params : ''), 'limit');
   const cursorExpired = page.error instanceof ApiError && page.error.status === 400 && page.first;
   return <Section title={t('personalAudit.title')}>
     <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))' }}>
@@ -62,7 +64,8 @@ function AuditList({ listPath }: { listPath: string }) {
     {reversed && <Typography color="error">{t('personalAudit.rangeError')}</Typography>}
     {cursorExpired ? <Alert severity="warning" action={<Button color="inherit" onClick={page.first}>{t('organizationSource.rosterFirstPage')}</Button>}>
       {t('workspace.cursorExpired')}
-    </Alert> : !invalid && <Resource query={page}>{({ data }) => data.length ? <List disablePadding>
+    </Alert> : !invalid && <Resource query={page}>{({ data }) => data.length ? <List key={page.pageKey} disablePadding tabIndex={0} aria-label={t('personalAudit.title')}
+      sx={{ maxHeight: 'min(55dvh, 36rem)', overflowY: 'auto', scrollPaddingBlock: 1 }}>
       {data.map((entry) => {
         const actor = entry.actor_name || entry.actor_id || t('personalAudit.platformActor');
         const organization = entry.acting_org_name || entry.acting_org_id;
@@ -80,16 +83,16 @@ function AuditList({ listPath }: { listPath: string }) {
         </ListItem>;
       })}
     </List> : <Alert severity="info">{t('personalAudit.empty')}</Alert>}</Resource>}
-    {!cursorExpired && <CursorControls {...page} />}
+    {!invalid && !cursorExpired && <CursorControls {...page} />}
   </Section>;
 }
 
-function Detail({ id, listPath }: { id: string; listPath: string }) {
+function Detail({ id }: { id: string }) {
   const { t } = useTranslation('management');
   const { format } = useAccountTime();
   const { me } = useSession();
   const query = useResource<MemberAuditEntry>(endpoint + '/' + encodeURIComponent(id));
-  return <Section title={t('personalAudit.detail')} action={<Button component={Link} to={memberAuditPath(undefined, listPath)}>{t('personalAudit.back')}</Button>}>
+  return <Section title={t('personalAudit.detail')}>
     <Resource query={query} loadingShape="fields">{(entry) => <>
       <RecordFields fields={[
         { label: t('audit.time'), value: format(entry.occurred_at) },
@@ -129,14 +132,18 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
   function activityValue(change: MemberChange, value?: string) {
     if (!value) return '—';
     if (change.category !== 'status' && change.category !== 'permission') return value;
-    return Object.hasOwn(management.personalAudit.values, value)
-      ? t(`personalAudit.values.${value as keyof typeof management.personalAudit.values}`) : label(value);
+    const values = t('personalAudit.values', { returnObjects: true });
+    return Object.hasOwn(values, value) ? values[value as keyof typeof values] : label(value);
   }
 }
 
 function useMemberResultLabel() {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
-  return (value: string) => Object.hasOwn(management.personalAudit.results, value)
-    ? t(`personalAudit.results.${value as keyof typeof management.personalAudit.results}`) : label(value);
+  const values = t('personalAudit.results', { returnObjects: true });
+  return (value: string) => {
+    if (Object.hasOwn(values, value)) return values[value as keyof typeof values];
+    const known = label(value);
+    return known === value ? t('audit.unknownResult', { code: value }) : known;
+  };
 }

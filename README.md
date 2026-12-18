@@ -2,7 +2,7 @@
 
 OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和内部 Web 应用提供统一账号、单点登录、应用准入与组织管理。业务系统通过 OpenID Connect 接入，并管理自身的角色和操作权限。员工可使用独立登录名，邮箱选填。
 
-当前实现提供账号与组织审批、应用授权、可选邮箱和凭据恢复。业务应用选择完整或部分人员映射，经过 OIDC 和 `/v2/application` 接入准入、续期、心跳、撤销与对账。 [v2 接入指南](backend/internal/gateway/internal/public/integration/guide.md)
+当前实现提供账号与组织审批、应用授权、可选邮箱和凭据恢复。业务应用通过 OIDC 和 `/v2/application` 在线准入。默认由平台管控会话，支持续期、心跳、撤销与对账。仅做选择性绑定且无目录权限的应用可在新建登记时选择自主会话。两种策略均可按授权订阅成员资料。 [v2 接入指南](backend/internal/gateway/internal/public/integration/guide.md)
 
 账号可设置登录别名和账户时区。标准账号可浏览归属基地组织树及开放名单。管理员维护名册关系和职位标签，登记按授权核验或镜像人员事实。临时应用使用独立业务库验证同步和撤销。 [组织目录与试点](backend/appdirectory/README.md)
 
@@ -17,7 +17,7 @@ OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和�
 ./scripts/dev/start.ps1
 ```
 
-setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。start 用同一文件构建并启动应用。当前网关对应基线 13，已有基线 12 开发库执行 023，基线 11 先执行 022。 [日常启动说明](deploy/development.md) · [数据库基线和切换](schemas/README.md#业务展示字段升级) · [配置示例](.env.example)
+setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。start 用同一文件构建并启动应用。当前网关要求 MySQL 基线 16。停写并备份配对数据后，基线 11 从 022 起、12 从 023 起、13 从 024 起顺序升级到 026，核对 MongoDB 003、存储配对和就绪探针。 [日常启动说明](deploy/development.md) · [数据库基线和切换](schemas/README.md#从已有基线升级) · [配置示例](.env.example)
 
 在配置的浏览器地址下打开 `/login` 可重新输入账号和密码。 [本地登录与排查](deploy/development.md#本地登录与排查)
 

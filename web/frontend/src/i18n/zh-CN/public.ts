@@ -23,6 +23,11 @@ export default {
     },
   },
   manual: {
+    search: '搜索手册',
+    noMatch: '无结果',
+    previousMatch: '上一个匹配',
+    nextMatch: '下一个匹配',
+    clearSearch: '清空搜索',
     contents: '本页目录',
     expand: '展开小节',
     collapse: '收起小节',

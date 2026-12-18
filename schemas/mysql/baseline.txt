@@ -21,3 +21,6 @@
 021_organization_source.sql
 022_member_information.sql
 023_subject_avatar.sql
+024_autonomous_sessions.sql
+025_employee_and_login.sql
+026_member_sharing.sql

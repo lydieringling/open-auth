@@ -2,13 +2,14 @@ import { createInstance } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { BRAND_NAME } from '../config/brand';
 import { defaultLocale, localeOptions, resolveLocale, type Locale } from './locales';
+import en from './en';
 import zhCN from './zh-CN';
 
 type MessageCatalog<T> = {
   [Key in keyof T]: T[Key] extends string ? string : MessageCatalog<T[Key]>;
 };
 
-const resources = { 'zh-CN': zhCN } satisfies Record<Locale, MessageCatalog<typeof zhCN>>;
+const resources = { 'zh-CN': zhCN, en } satisfies Record<Locale, MessageCatalog<typeof zhCN>>;
 const storageKey = 'open-auth-locale';
 export const defaultNamespace = 'common';
 export const i18n = createInstance();

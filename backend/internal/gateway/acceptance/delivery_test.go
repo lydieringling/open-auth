@@ -575,7 +575,7 @@ func TestM3CredentialLifecycle(t *testing.T) {
 	proof["access_token"] = token.AccessToken
 	appCall(t, f.s, newApp.AppCredential, "POST", "/admissions/renew", map[string]string{"admission_ref": admitted.Reference}, &renewed, 200)
 	appCall(t, f.s, newApp.AppCredential, "POST", "/admissions/renew", map[string]string{"admission_ref": admitted.Reference}, &retry, 200)
-	if renewed.Reference != retry.Reference || renewed.Reference == admitted.Reference {
+	if renewed.Kind != "standard" || retry.Kind != renewed.Kind || renewed.Reference != retry.Reference || renewed.Reference == admitted.Reference {
 		t.Fatal("renewal retry forked the session")
 	}
 	badRenew, _ := json.Marshal(map[string]string{"admission_ref": admitted.Reference})

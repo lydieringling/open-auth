@@ -28,7 +28,7 @@ type PullResult struct {
 }
 
 func (p *Service) Pull(ctx context.Context, raw string, in PullRequest) (PullResult, error) {
-	return applicationCall(ctx, p, raw, "events_pull", func(tx *sql.Tx, r registration) (PullResult, error) {
+	return managedApplicationCall(ctx, p, raw, "events_pull", func(tx *sql.Tx, r registration) (PullResult, error) {
 		out := PullResult{Events: []delivery.Event{}}
 		if in.After == nil || in.Epoch == uuid.Nil || in.Limit < 0 || in.Limit > 100 {
 			return out, engine.ErrInput
@@ -68,9 +68,6 @@ func (p *Service) Pull(ctx context.Context, raw string, in PullRequest) (PullRes
 				rows.Close()
 				return out, err
 			}
-			if e.Type == "display_name_changed" && !r.syncDisplay {
-				e.HideSubject()
-			}
 			out.Events = append(out.Events, e)
 			through = e.Sequence
 		}
@@ -105,7 +102,7 @@ type AckRequest struct {
 }
 
 func (p *Service) Ack(ctx context.Context, raw string, in AckRequest) (delivery.Progress, error) {
-	return applicationCall(ctx, p, raw, "events_ack", func(tx *sql.Tx, r registration) (delivery.Progress, error) {
+	return managedApplicationCall(ctx, p, raw, "events_ack", func(tx *sql.Tx, r registration) (delivery.Progress, error) {
 		progress, err := delivery.ReadProgress(ctx, tx, r.id)
 		if err != nil {
 			return progress, err
@@ -159,7 +156,7 @@ type batch struct {
 }
 
 func (p *Service) Reconcile(ctx context.Context, raw string, in ReconcileRequest) (Snapshot, error) {
-	return applicationCall(ctx, p, raw, "events_reconcile", func(tx *sql.Tx, r registration) (Snapshot, error) {
+	return managedApplicationCall(ctx, p, raw, "events_reconcile", func(tx *sql.Tx, r registration) (Snapshot, error) {
 		var b batch
 		var err error
 		switch {
@@ -187,7 +184,7 @@ func (p *Service) Reconcile(ctx context.Context, raw string, in ReconcileRequest
 		if end < len(b.Items) {
 			out.Next = &end
 		}
-		if !r.syncDisplay {
+		if !r.grants.Display {
 			for i := range out.Items {
 				out.Items[i].DisplayName = ""
 			}
@@ -226,7 +223,7 @@ func (p *Service) snapshot(ctx context.Context, tx *sql.Tx, r registration) (bat
 		if err := rows.Scan(&item.Subject, &item.Cutoff, &item.DisplayName, &item.Eligible); err != nil {
 			return b, err
 		}
-		if !r.syncDisplay {
+		if !r.grants.Display {
 			item.DisplayName = ""
 		}
 		b.Items = append(b.Items, item)
@@ -278,7 +275,7 @@ func (p *Service) readBatch(ctx context.Context, tx *sql.Tx, r registration, ref
 }
 
 func (p *Service) ReconcileAck(ctx context.Context, raw, ref string) (delivery.Progress, error) {
-	return applicationCall(ctx, p, raw, "events_reconcile_ack", func(tx *sql.Tx, r registration) (delivery.Progress, error) {
+	return managedApplicationCall(ctx, p, raw, "events_reconcile_ack", func(tx *sql.Tx, r registration) (delivery.Progress, error) {
 		progress, err := delivery.ReadProgress(ctx, tx, r.id)
 		if err != nil {
 			return progress, err

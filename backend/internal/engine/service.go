@@ -23,9 +23,10 @@ var (
 	ErrLogin  = errors.New("login_required")
 )
 
-// AccountAuthority reads platform-owned facts in the caller's transaction.
+// AccountAuthority accesses platform-owned facts in the caller's transaction.
 type AccountAuthority interface {
 	FindLogin(context.Context, string) (uuid.UUID, error)
+	RecordLogin(context.Context, *sql.Tx, uuid.UUID, uuid.UUID, time.Time) error
 	CheckLogin(context.Context, *sql.Tx, string, uuid.UUID) error
 	LockAccount(context.Context, *sql.Tx, uuid.UUID) (uint64, bool, error)
 	PlatformLoginEligible(context.Context, *sql.Tx, uuid.UUID) (bool, error)

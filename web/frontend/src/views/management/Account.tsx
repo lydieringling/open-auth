@@ -1,3 +1,5 @@
+import { Resource } from '../../components/common/Feedback';
+import { useAccountTime } from '../../time/useAccountTime';
 import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -76,9 +78,13 @@ function ProfileView() {
 
 function SecurityView() {
   const { t } = useTranslation(['management', 'navigation', 'auth', 'common']);
-  const { me, reload } = useSession();
+  const { me, profile, reload } = useSession();
+  const { format } = useAccountTime();
   const title = t('account.security');
   return <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account'), path: '/account' }, { title }]} onRefresh={reload}>
+    <Section title={t('account.previousLogin')}>
+      <Resource query={profile}>{data => <Typography>{data.previous_login_at ? format(data.previous_login_at) : t('account.noPreviousLogin')}</Typography>}</Resource>
+    </Section>
     <Section title={t('common:fields.verifiedEmail')}>
       <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
       {!me.system_admin && <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>

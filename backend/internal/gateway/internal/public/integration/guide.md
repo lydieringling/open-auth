@@ -1,6 +1,6 @@
 # OpenAuth 业务应用接入指南 v2
 
-接入方可使用 v2 接口在隔离环境联调。临时应用覆盖完整映射、部分映射、OIDC 登录、快登和会话续期。
+接入方可使用 v2 接口在隔离环境联调。先与管理员确认登记的业务会话策略。平台管控登记按以下步骤接入，应用自主会话按下一节接入。
 
 1. 向系统管理员提供应用名称、业务归属、完整 HTTPS 回调地址和所需人员映射模式。所有业务人员必须对应经核验的平台人员时，选择完整映射 `complete`。允许应用自有人员时，选择部分映射 `partial`。可准备 JPEG 或 PNG Logo，大小不超过 256 KiB，宽高各不超过 1024 像素。
 2. 区分 OIDC 客户端秘密和平台应用凭证。两种凭据都保存在业务后端，独立轮换，排查问题时使用脱敏日志。
@@ -12,6 +12,14 @@
 
 首次联调覆盖准入、正常和即时撤销、凭证轮换、重复交付、超窗补偿及原会话截止。以两个独立监听实例的受保护 API 响应确认共享界限生效。
 
+## 只接入统一登录与身份绑定
+
+1. 请系统管理员新建登记，选择「业务会话策略 → 应用自主」「部分映射」和目录权限「无」。登记交付时核对创建所用的 `session_policy=autonomous` 和 `GET /v2/application/status` 返回的策略。记录登记 ID、固定 issuer、精确回调地址和可选快登地址。单独保存 OIDC 客户端秘密和限时应用凭证，凭证到期前由管理员重发。
+2. 为绑定、普通登录和快登分别建立短时且一次性的应用事务。完成授权码与 PKCE S256 校验和换码后，用本次访问令牌及应用凭证调用 Admit，显式传 `session_policy=autonomous`。同一事务重试使用原幂等键。核对主体、签发者、登记、策略和 120 秒截止，再按本地规则处理。
+3. 按 `iss + sub` 查找本地关联，提交前复查本地授权。未绑定时由应用决定如何处理，无须预先绑定或向平台报备。可自动注册并绑定激活、仅提交注册申请、直接拒绝，或采用其他本地流程。自动开户时防止并发重复创建，不能凭同名或同邮箱认领已有账号。申请待审时不签发会话，后续新登录重新准入。采用显式绑定时，可要求成员先登录本地账号并确认绑定。可用 Admit 响应的 `X-Request-ID` 关联两端记录。
+4. 业务会话的续期、退出、停用和解绑由应用处理。应用自主登记无需接入心跳、Renew、撤销事件或对账。测试平台撤权或断连后，新统一登录失败，原会话和本地密码仍按应用规则工作。业务账号停用时，两个入口和已有业务访问均受本地限制。
+5. 停止接入时先关闭应用侧入口并暂停登记，等待在途准入结束，按业务政策处置旧会话。要启用平台管控，请使用新的登记及凭证，完成前节的续期和撤销验证，再开放新入口。
+
 ## 从我的应用快速登录
 
 1. 向系统管理员提供应用后端的独立 HTTPS 启动地址。该地址按登记配置，回调地址仍按原 OIDC 客户端配置。启动地址可包含应用自己的固定查询字段，`open_auth_launch` 由平台追加。
@@ -20,12 +28,18 @@
    `nonce = "oa_launch." + base64url_no_pad(SHA256(UTF8(open_auth_launch))) + "." + base64url_no_pad(random_bytes)`
 
 3. 以顶层浏览器导航发起授权码流程。传入 `prompt=none`、`open_auth_launch`、该应用登记的 client_id 和精确 redirect_uri、`scope=openid`、state、完整 nonce 和 S256 challenge。授权入口在同一平台及中央会话仍有效且一致时才核销引用。引用有效期为两分钟。 [OIDC Core 授权码流程](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) · [PKCE S256](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.2)
-4. 回调先校验并消费本地 state，随后精确换码。验证 ID token 的签名、issuer、aud、到期时间与完整 nonce。调用 `POST /v2/application/admissions`，核对返回的 issuer、sub 和本登记 ID，再按 issuer 与 sub 建立新的本地会话。存在先前业务会话时，本次快登的成功身份以本次验证的结果为准。
+4. 回调先校验并消费本地 state，随后精确换码。验证 ID token 的签名、issuer、aud、到期时间与完整 nonce。按登记策略调用 `POST /v2/application/admissions`，核对 issuer、sub、登记 ID 和策略。应用自主登记按上文步骤 3 处理，快登不额外要求已有绑定。若浏览器已有另一账号的业务会话，建议切换前要求用户确认，取消或失败后保留原会话。
 5. 收到 `login_required` 或遇到换码、身份验证、准入失败时，结束本次事务并显示失败。可链接回平台 `/platform/login?return=%2Faccount%2Fapplications`，用户登录后重新发起。禁用带查询参数的访问日志与外部 Referer，启动引用、授权码、令牌及应用秘密都按各自的协议边界保管。未启用快登的登记继续使用业务应用的常规登录。
 
 联调通过应用的受保护接口与已提交准入核对主体。覆盖已有其他业务会话、换号、过期、重放、换登记和发起后撤权。跨基地账号可从「我的应用」按基地选择已配置的快登入口。完整映射应用还须核验该账号对应的业务人员。
 
 接口细节见 [v2 业务应用接入协议](/v2/public/integration/protocol.md)。
+
+## 特殊账号与身份核验
+
+按实际用途区分纯运维与业务管理员。只做恢复的账号可按登记使用维护入口，兼任审批则须按业务人员核验。平台管控 L4–L6 只允许 `disabled` 或 `maintenance`，L1–L3 还可选 `unmapped`，已映射成员仍用统一认证。应用自主仅 L1，固定 `all`。初始化和应急账号应明确启用条件、责任人、范围、审计及善后，不能绕过登记限制。机器账号不走人员绑定。详见系统手册「特殊账号与本地登录」。
+
+核对[主体类型](/v2/public/integration/protocol.md#主体类型)。跨基地账号不进入标准人员目录。完整映射下缺少权威对应时拒绝业务准入。应用角色由业务应用决定，不能根据管理员名称、类型或目录缺失推断。按类型限制的客户端须拒绝或人工复核未知类型。
 
 ## 按需接入组织目录
 
@@ -37,11 +51,42 @@
 
 ## 按需读取用户展示数据
 
-1. 请系统管理员在「应用登记」打开目标应用的「接入配置」，按需勾选显示名、头像缩略图和账户时区，保存配置。仅需要头像时可以单独开启头像。
+1. 请系统管理员在「应用登记」打开目标应用的「接入配置」，按需勾选显示名、头像缩略图、员工编号和账户时区，保存配置。仅需要头像时可以单独开启头像。
 2. 从成功准入的结果取 `sub`，由业务后端携带该登记的 `Authorization: Bearer <应用凭证>` 调用 `GET /v2/application/subjects/{sub}`。不要把应用凭证交给浏览器。
-3. 使用 `display_name` 作为纯文本。将 `avatar_thumbnail` 作为 JPEG 解码，或在允许内嵌图片的页面给它加上 `data:image/jpeg;base64,` 前缀用于图片显示。字段缺省或解码失败时显示默认头像。
+3. 获准后将 `employee_number` 作为自填字符串展示，保留前导零，不作为绑定或权限依据。使用 `display_name` 作为纯文本。将 `avatar_thumbnail` 作为 JPEG 解码，或在允许内嵌图片的页面给它加上 `data:image/jpeg;base64,` 前缀用于图片显示。字段缺省或解码失败时显示默认头像。
 4. 联调时分别关闭各项授权，验证下次查询省略对应字段，应用不再沿用旧值。再清除头像，确认显示名、时区和资格判定不受影响。详见[可选业务展示数据](/v2/public/integration/protocol.md#可选业务展示数据)。
 
 ## 按需读取账户时区
 
 从同一主体查询的 `time_zone` 读取账户偏好。每次需要新值时重新查询，缺省时使用应用默认值。业务时间仍以 UTC 交换，考勤等业务日界线使用业务约定的时区。
+
+## 成员增量消费示例
+
+先按接入协议完成成员基线。每轮读取本地已持久化的 saved。下例的存储方法在同一事务核验代次、按主体或关系替换数据并记录序号，空关系删除，水位只记序号。请求失败时不确认。
+
+```js
+// post(path, body) calls /v2/application/members/ and rejects non-2xx.
+const cursor = { stream_epoch: saved.epoch }
+const page = await post("pull", cursor)
+let seq = BigInt(page.acked_seq)
+for (const e of page.events ?? []) {
+  if (BigInt(e.seq) !== seq + 1n) throw Error("gap")
+  if (BigInt(e.seq) > BigInt(saved.seq)) {
+    let value
+    switch (e.type) {
+      case "profile_changed":
+      case "profile_refresh":
+        value = await readSubject(e.sub, { "X-Member-Epoch": saved.epoch })
+        break
+      case "membership_changed":
+        value = (await post("history", { ...cursor, membership_id: e.membership_id })).memberships?.[0] ?? null
+        break
+      case "watermark": break
+      default: throw Error("unknown event")
+    }
+    await store.replaceAndCheckpoint(saved.epoch, e, value)
+  }
+  seq++
+}
+if (seq > BigInt(page.acked_seq)) await post("ack", { ...cursor, ack_seq: String(seq) })
+```

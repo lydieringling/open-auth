@@ -29,8 +29,7 @@ import { useWorkbenchSummary } from '../../hooks/useWorkbenchSummary';
 import { useActivityActionLabel } from '../../i18n/useMessageLabel';
 import { useSession } from '../../router/session';
 import { useAccountTime } from '../../time/useAccountTime';
-import ApplicationLaunchButton from './ApplicationLaunchButton';
-import ApplicationLogo from './ApplicationLogo';
+import ApplicationCard from './ApplicationCard';
 import { completeGuideStep, guideProgress } from './personalPreferences';
 
 export default function AccountOverview() {
@@ -40,7 +39,7 @@ export default function AccountOverview() {
   const showOrganizations = !restricted && !me.system_admin;
   const organizationsPath = '/account/organizations';
   const base = useResource<DirectoryNode[]>(showOrganizations && me.base_id !== EMPTY_ID ? '/management/directory/' + me.base_id + '/path' : null);
-  const apps = useResource<PersonalApplication[]>(showOrganizations ? '/management/me/applications' : null);
+  const apps = useResource<PersonalApplication[]>(!me.system_admin ? '/management/me/applications' : null);
   const audit = useResource<CursorPage<MemberAuditEntry>>('/profile/audit');
   const unread = useUnreadMessages();
   const summary = useWorkbenchSummary('personal');
@@ -69,7 +68,7 @@ export default function AccountOverview() {
         <UserAvatar user={me} profile={profile.data} size="overview" />
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{name}</Typography>
-          <Typography variant="body2" color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
+          <Typography variant="body2" color="text.secondary">{t('account.loginName', { loginName: me.login_name })} · {t('account.suffix')} #{me.id.slice(-8)}</Typography>
           {base.data?.[0] && <Typography variant="body2" color="text.secondary">{t('workspace.base')} · {base.data[0].name}</Typography>}
           {profile.data?.hire_date && <Typography variant="body2" color="text.secondary">{t('hireDate.label')} · {profile.data.hire_date}</Typography>}
         </Box>
@@ -120,20 +119,11 @@ export default function AccountOverview() {
         </List> : <Typography variant="body2" color="text.secondary">{t('personalAudit.empty')}</Typography>}</Resource>
       </Section>
     </Box>
-    {showOrganizations && <Section title={t('navigation:pages.personalApplications')}
+    {!me.system_admin && <Section title={t('navigation:pages.personalApplications')}
       action={<Button component={Link} to="/account/applications">{t('account.allApplications')}</Button>}>
       <Resource query={apps}>{(data) => data.length ? <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'start',
         gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))' }}>
-        {data.slice(0, 4).map((app) => <Stack key={app.id} spacing={1.5} sx={{ minWidth: 0, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <ApplicationLogo app={app} />
-            <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>{app.name}</Typography>
-              <Typography variant="caption" color="text.secondary">{t(app.available ? 'workspace.useRegistration' : 'workspace.unavailableRegistration')}</Typography>
-            </Box>
-          </Stack>
-          {app.quick_login && <ApplicationLaunchButton id={app.id} name={app.name} refresh={apps.reload} />}
-        </Stack>)}
+        {data.slice(0, 4).map((app) => <ApplicationCard compact key={app.id} app={app} restricted={restricted} refresh={apps.reload} />)}
       </Box> : <Typography variant="body2" color="text.secondary">{t('workspace.applicationEmpty')}</Typography>}</Resource>
     </Section>}
   </PageContainer>;

@@ -2,7 +2,7 @@ import { CacheProvider } from '@emotion/react';
 import createCache from '@emotion/cache';
 import CssBaseline from '@mui/material/CssBaseline';
 import GlobalStyles from '@mui/material/GlobalStyles';
-import { zhCN } from '@mui/material/locale';
+import { enUS, zhCN } from '@mui/material/locale';
 import { useTranslation } from 'react-i18next';
 import AppTheme from './theme/AppTheme';
 import NotificationsProvider from './hooks/useNotifications/NotificationsProvider';
@@ -11,7 +11,7 @@ import { pageMeta } from './config/pageMeta';
 import { resolveLocale, type Locale } from './i18n/locales';
 import AppRoutes from './router';
 
-const materialLocales = { 'zh-CN': zhCN } satisfies Record<Locale, typeof zhCN>;
+const materialLocales = { 'zh-CN': zhCN, en: enUS } satisfies Record<Locale, typeof zhCN>;
 const nonce = pageMeta('csp-nonce');
 const cache = createCache({ key: 'mui', nonce: nonce || undefined });
 

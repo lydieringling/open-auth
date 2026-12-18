@@ -12,20 +12,22 @@ import (
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 )
 
 type registration struct {
+	grants                                      memberfeed.Grants
 	id, base                                    uuid.UUID
 	state, name                                 string
+	sessionPolicy                               authenticator.SessionPolicy
 	version, credentialVersion, brandingVersion uint64
 	ttl                                         uint32
 	fingerprint                                 uint16
 	digest                                      []byte
 	expires, closeAt                            sql.NullTime
-	syncDisplay                                 bool
 	now                                         time.Time
 }
 
@@ -40,9 +42,10 @@ func lockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID) (registrati
 func readRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID, lock string) (registration, error) {
 	r := registration{id: id}
 	err := tx.QueryRowContext(ctx, `SELECT base_id,state,name,version,credential_version,branding_version,ttl_seconds,
-		COALESCE(fingerprint_version,0),credential_digest,credential_expires_at,close_at,sync_display_name
+		COALESCE(fingerprint_version,0),credential_digest,credential_expires_at,close_at,sync_display_name,session_policy,sync_employee_number,sync_avatar,sync_time_zone
 		FROM app_registration WHERE id=?`+lock, id[:]).Scan(&r.base, &r.state, &r.name, &r.version,
-		&r.credentialVersion, &r.brandingVersion, &r.ttl, &r.fingerprint, &r.digest, &r.expires, &r.closeAt, &r.syncDisplay)
+		&r.credentialVersion, &r.brandingVersion, &r.ttl, &r.fingerprint, &r.digest, &r.expires, &r.closeAt, &r.grants.Display, &r.sessionPolicy, &r.grants.Employee, &r.grants.Avatar, &r.grants.Zone)
+
 	r.now = time.Now().UTC().Truncate(time.Microsecond)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = authenticator.ErrMissing
@@ -152,12 +155,23 @@ func applicationCall[T any](ctx context.Context, p *Service, raw, action string,
 	return out, tx.Commit()
 }
 
+func managedApplicationCall[T any](ctx context.Context, p *Service, raw, action string,
+	run func(*sql.Tx, registration) (T, error)) (T, error) {
+	return applicationCall(ctx, p, raw, action, func(tx *sql.Tx, r registration) (T, error) {
+		if r.sessionPolicy == authenticator.AutonomousSessions {
+			var out T
+			return out, authenticator.ErrSessionPolicyUnsupported
+		}
+		return run(tx, r)
+	})
+}
+
 func (p *Service) auditApplicationError(ctx context.Context, id uuid.UUID, action string, cause error) error {
 	outcome, code := "denied", cause.Error()
 	switch cause {
 	case authenticator.ErrAppCredential, authenticator.ErrStaleEpoch, authenticator.ErrReconcile,
 		authenticator.ErrVersion, authenticator.ErrPrecondition, authenticator.ErrMissing, authenticator.ErrTerminal,
-		authenticator.ErrForbidden:
+		authenticator.ErrForbidden, authenticator.ErrSessionPolicyUnsupported:
 	case engine.ErrInput:
 		code = "INVALID_REQUEST"
 	case engine.ErrRateLimit:
@@ -185,6 +199,10 @@ func (p *Service) auditApplicationError(ctx context.Context, id uuid.UUID, actio
 
 func (p *Service) Limit(ctx context.Context, raw string) error {
 	return p.limit(ctx, raw, "application-http", 240)
+}
+
+func (p *Service) LimitMembers(ctx context.Context, raw string) error {
+	return p.limit(ctx, raw, "member-http", 240)
 }
 
 func (p *Service) LimitDirectory(ctx context.Context, raw string) error {
@@ -225,6 +243,8 @@ func (p *Service) limit(ctx context.Context, raw, purpose string, limit int) err
 		action := "application_rate_limit"
 		if purpose == "directory-http" {
 			action = "directory_rate_limit"
+		} else if purpose == "member-http" {
+			action = "member_rate_limit"
 		}
 		return p.auditApplicationError(ctx, match.Registration, action, engine.ErrRateLimit)
 	}
@@ -249,7 +269,7 @@ type Heartbeat struct {
 
 func (p *Service) Heartbeat(ctx context.Context, raw, instance string) (Heartbeat, error) {
 	instance = strings.TrimSpace(instance)
-	return applicationCall(ctx, p, raw, "application_heartbeat", func(tx *sql.Tx, r registration) (Heartbeat, error) {
+	return managedApplicationCall(ctx, p, raw, "application_heartbeat", func(tx *sql.Tx, r registration) (Heartbeat, error) {
 		if instance == "" || utf8.RuneCountInString(instance) > 160 || strings.ContainsAny(instance, "\r\n\x00") {
 			return Heartbeat{}, engine.ErrInput
 		}
@@ -277,14 +297,15 @@ func (p *Service) Heartbeat(ctx context.Context, raw, instance string) (Heartbea
 }
 
 type ConnectionStatus struct {
-	Registration       uuid.UUID  `json:"registration_id"`
-	State              string     `json:"state"`
-	Version            uint64     `json:"credential_version,string"`
-	ExpiresAt          *time.Time `json:"credential_expires_at,omitempty"`
-	CloseAt            *time.Time `json:"close_at,omitempty"`
-	Instances          []Instance `json:"instances"`
-	UnconfirmedClosure bool       `json:"unconfirmed_closure"`
-	OldestPendingAt    *time.Time `json:"oldest_pending_at,omitempty"`
+	Registration       uuid.UUID                   `json:"registration_id"`
+	SessionPolicy      authenticator.SessionPolicy `json:"session_policy"`
+	State              string                      `json:"state"`
+	Version            uint64                      `json:"credential_version,string"`
+	ExpiresAt          *time.Time                  `json:"credential_expires_at,omitempty"`
+	CloseAt            *time.Time                  `json:"close_at,omitempty"`
+	Instances          []Instance                  `json:"instances"`
+	UnconfirmedClosure bool                        `json:"unconfirmed_closure"`
+	OldestPendingAt    *time.Time                  `json:"oldest_pending_at,omitempty"`
 	delivery.Progress  `json:",inline"`
 }
 
@@ -296,12 +317,16 @@ type Instance struct {
 }
 
 func connectionStatus(ctx context.Context, tx *sql.Tx, r registration) (ConnectionStatus, error) {
-	out := ConnectionStatus{Registration: r.id, State: r.state, Version: r.credentialVersion, Instances: []Instance{}}
+	out := ConnectionStatus{Registration: r.id, SessionPolicy: r.sessionPolicy, State: r.state, Version: r.credentialVersion, Instances: []Instance{}}
 	if r.expires.Valid {
 		out.ExpiresAt = &r.expires.Time
 	}
 	if r.closeAt.Valid {
 		out.CloseAt = &r.closeAt.Time
+	}
+	if r.sessionPolicy == authenticator.AutonomousSessions {
+		err := tx.QueryRowContext(ctx, "SELECT stream_epoch FROM delivery_progress WHERE registration_id=?", r.id[:]).Scan(&out.Epoch)
+		return out, err
 	}
 	var err error
 	out.Progress, err = delivery.ReadProgress(ctx, tx, r.id)
@@ -354,6 +379,8 @@ type ReconciledSubject struct {
 }
 
 type KnownSubject struct {
+	Kind           string `json:"account_kind,omitempty"`
+	EmployeeNumber string `json:"employee_number,omitempty"`
 	ReconciledSubject
 	AvatarThumbnail []byte `json:"avatar_thumbnail,omitempty"`
 	TimeZone        string `json:"time_zone,omitempty"`
@@ -369,16 +396,16 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 	out.Subject = subject
 	var id uuid.UUID
 	var active, clientEnabled bool
-	var display, timeZone string
+	var display, timeZone, kind, employee string
 	var avatar uuid.UUID
 	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,IF(r.sync_display_name,a.display_name,''),
-		IF(r.sync_time_zone,a.time_zone,''),v.blob_id,
+		IF(r.sync_time_zone,a.time_zone,''),a.kind,IF(r.sync_employee_number,COALESCE(a.employee_number,''),''),v.blob_id,
 		EXISTS(SELECT 1 FROM oidc_client c WHERE c.registration_id=s.registration_id AND c.enabled),
 		a.state='active' AND NOT a.frozen AND o.state='active' FROM app_subject s JOIN account a ON a.id=s.account_id
 		JOIN app_registration r ON r.id=s.registration_id
 		LEFT JOIN avatar v ON r.sync_avatar AND v.account_id=s.account_id
 		JOIN organization o ON o.id=? WHERE s.registration_id=? AND s.external_subject=? AND s.first_admitted_at IS NOT NULL`,
-		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &display, &timeZone, &avatar, &clientEnabled, &active)
+		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &display, &timeZone, &kind, &employee, &avatar, &clientEnabled, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, authenticator.ErrMissing
 	}
@@ -389,14 +416,29 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 		out.Eligible, err = entitlement.Eligible(ctx, tx, id, r.id, r.base)
 	}
 	if out.Eligible && clientEnabled {
+		out.Kind, out.EmployeeNumber = kind, employee
 		out.DisplayName, out.TimeZone = display, timeZone
 		out.account, out.avatar = id, avatar
 	}
 	return out, err
 }
 
-func (p *Service) Subject(ctx context.Context, raw, subject string) (KnownSubject, error) {
+func (p *Service) Subject(ctx context.Context, raw, subject, memberEpoch string) (KnownSubject, error) {
 	row, err := applicationCall(ctx, p, raw, "application_subject", func(tx *sql.Tx, r registration) (subjectRead, error) {
+		if memberEpoch != "" {
+			epoch, err := uuid.Parse(memberEpoch)
+			if err != nil || epoch == uuid.Nil {
+				return subjectRead{}, engine.ErrInput
+			}
+			var active bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_feed f JOIN recovery_state c ON c.singleton=1
+ WHERE f.registration_id=? AND f.epoch=? AND f.recovery_generation=c.generation AND f.policy->'$.profile_events'=TRUE)`, r.id[:], epoch[:]).Scan(&active); err != nil {
+				return subjectRead{}, err
+			}
+			if !active || r.state != "active" {
+				return subjectRead{}, authenticator.ErrStaleEpoch
+			}
+		}
 		out, err := knownSubject(ctx, tx, r, subject)
 		if err != nil {
 			return out, err
@@ -409,6 +451,10 @@ func (p *Service) Subject(ctx context.Context, raw, subject string) (KnownSubjec
 	// Release the registration lock before the optional, bounded MongoDB read.
 	if row.avatar != uuid.Nil {
 		row.AvatarThumbnail = p.profiles.AvatarThumbnails(ctx, map[uuid.UUID]uuid.UUID{row.account: row.avatar})[row.account]
+		// A replica must never convert temporary blob unavailability into a permanent deletion.
+		if memberEpoch != "" && len(row.AvatarThumbnail) == 0 {
+			return KnownSubject{}, errors.New("member thumbnail unavailable")
+		}
 	}
 	return row.KnownSubject, nil
 }

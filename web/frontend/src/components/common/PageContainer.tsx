@@ -54,6 +54,7 @@ export interface PageContainerProps extends ContainerProps {
   title?: string;
   description?: string;
   breadcrumbs?: Breadcrumb[];
+  titleTools?: React.ReactNode;
   onRefresh?: () => void;
   back?: PageBack;
   scopeTarget?: string;
@@ -62,7 +63,7 @@ export interface PageContainerProps extends ContainerProps {
 function PageFrame({ children }: { children: React.ReactNode }) {
   return (
     <Container sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      <Stack sx={{ flex: 1, my: 2, minWidth: 0 }}>{children}</Stack>
+      <Stack sx={{ flex: 1, pt: 2, pb: 4, minWidth: 0 }}>{children}</Stack>
     </Container>
   );
 }
@@ -125,6 +126,9 @@ export default function PageContainer(props: PageContainerProps) {
   const trail = scope && title !== scope.title && !breadcrumbs?.some((crumb) => crumb.path === scope.path || crumb.title === scope.title)
     ? [scope, ...(breadcrumbs ?? [])] : breadcrumbs;
   const backLabel = back?.label ?? t('common:actions.back');
+  const heading = <Typography component="h1" variant="h5" tabIndex={-1}
+    sx={{ flex: '1 1 0', minWidth: 'min(4em, 100%)', fontWeight: 600, overflowWrap: 'anywhere',
+      maxHeight: 'max(3rem, 25dvh)', overflowY: 'auto' }}>{title}</Typography>;
   const refreshLabel = t('common:actions.refresh');
   const refresh = onRefresh ?? (() => setRevision((value) => value + 1));
 
@@ -149,9 +153,16 @@ export default function PageContainer(props: PageContainerProps) {
         },
         '@media print': { position: 'static' },
       }}>
-        <Typography component="h1" variant="h5" tabIndex={-1}
-          sx={{ flex: '1 1 0', minWidth: 'min(4em, 100%)', fontWeight: 600, overflowWrap: 'anywhere',
-            maxHeight: 'max(3rem, 25dvh)', overflowY: 'auto' }}>{title}</Typography>
+        {props.titleTools ? (
+          <Box sx={{
+            display: { xs: 'contents', sm: 'flex' }, alignItems: 'center', gap: 1, flex: 1, minWidth: 0,
+            maxHeight: 'max(4rem, 25dvh)', overflowY: 'auto', py: 1, my: -1,
+            '& > h1': { maxHeight: { sm: 'none' }, overflowY: { sm: 'visible' } },
+          }}>
+            {heading}
+            {props.titleTools}
+          </Box>
+        ) : heading}
         <Stack direction="row" useFlexGap sx={{
           alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap',
           maxWidth: '100%', marginInlineStart: 'auto', gap: 1,

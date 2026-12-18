@@ -48,7 +48,7 @@ export default function SignIn() {
         <Typography sx={{ textAlign: 'center' }}><Link href="/">{t('common:actions.backToOverview')}</Link></Typography>
       </>
     }>
-      {logo && <Avatar src={logo} sx={{ width: 56, height: 56 }}><AppsRounded /></Avatar>}
+      {logo && <Avatar src={logo} variant="rounded" sx={{ width: 56, height: 56, '& img': { objectFit: 'contain' } }}><AppsRounded /></Avatar>}
       <Box
         component="form"
         method="post"

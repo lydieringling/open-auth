@@ -10,6 +10,8 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import guide from '../../i18n/en/guide.md?raw';
+import protocol from '../../i18n/en/protocol.md?raw';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -84,14 +86,14 @@ export function ManualMarkdown({ text, source }: { text: string; source?: Docume
 export default function IntegrationDocument({ id, query }: {
   id: DocumentId; query: ReturnType<typeof useResource<string>>;
 }) {
-  const { t } = useTranslation(['public', 'navigation']);
+  const { t, i18n } = useTranslation(['public', 'navigation']);
   return <Box component="section" aria-labelledby={id}>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between' }}>
       <Heading id={id} chapter>{t(`navigation:pages.${id}`)}</Heading>
       <Button href={documents[id].path} size="small" variant="outlined">{t('manual.documents.viewSource')}</Button>
     </Box>
     <Resource query={query} loadingShape="article">{(text) => text.trim()
-      ? <ManualMarkdown source={id} text={text} />
+      ? <ManualMarkdown source={id} text={i18n.resolvedLanguage === 'en' ? { guide, protocol }[id] : text} />
       : <Alert severity="info">{t('manual.documents.empty')}</Alert>}
     </Resource>
   </Box>;

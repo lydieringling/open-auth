@@ -119,6 +119,11 @@ func (s *testServer) rebuild(t *testing.T) {
 // Older migration fixtures were written before the shared identifier table.
 type legacyLoginAuthority struct{ account.Authority }
 
+// The pre-alias fixtures predate per-session login snapshots.
+func (legacyLoginAuthority) RecordLogin(context.Context, *sql.Tx, uuid.UUID, uuid.UUID, time.Time) error {
+	return nil
+}
+
 func (a legacyLoginAuthority) FindLogin(ctx context.Context, name string) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := a.DB.QueryRowContext(ctx, `SELECT id FROM account WHERE login_name=?`, name).Scan(&id)

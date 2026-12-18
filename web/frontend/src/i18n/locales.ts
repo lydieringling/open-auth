@@ -1,5 +1,6 @@
 export const localeOptions = [
   { id: 'zh-CN', name: '简体中文' },
+  { id: 'en', name: 'English' },
 ] as const;
 
 export type Locale = (typeof localeOptions)[number]['id'];

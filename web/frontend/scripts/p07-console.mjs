@@ -105,7 +105,9 @@ try {
   await narrow.evaluate(() => document.fonts.ready);
   await narrow.waitForFunction(() => {
     const top = document.getElementById('protocol-应用组织目录')?.getBoundingClientRect().top;
-    return top >= document.querySelector('main').getBoundingClientRect().top && top < 150;
+    const edge = document.querySelector('main header').getBoundingClientRect().bottom;
+    const gap = parseFloat(getComputedStyle(document.getElementById('protocol-应用组织目录')).scrollMarginTop);
+    return top >= edge - 1 && top <= edge + gap + 1;
   });
   for (const old of ['/onboarding', '/onboarding/guide', '/onboarding/protocol', '/manual/missing',
     '/manual/identity', '/manual/organization', '/manual/applications', '/manual/integration',
@@ -128,7 +130,8 @@ try {
   await narrow.getByRole('option', { name: 'P07 browser second base', exact: true }).click();
   await narrow.getByRole('heading', { name: 'M3 p07-browser-peer', exact: true }).waitFor();
   assert.equal(await narrow.getByRole('heading', { name: 'M3 p07-browser-app', exact: true }).count(), 0);
-  await narrow.getByRole('main').getByRole('link', { name: '我的资料', exact: true }).click();
+  assert.equal(await narrow.locator('main .MuiAlert-root a, main .MuiAlert-root button').count(), 0);
+  await visit(narrow, '/account?view=profile', '我的资料');
   await heading(narrow, '我的资料');
   assert.equal(await narrow.getByRole('link', { name: '修改密码', exact: true }).count(), 0);
   assert.equal(await narrow.getByRole('combobox', { name: '账户时区' }).inputValue(), 'Asia/Shanghai');
@@ -246,12 +249,21 @@ try {
   await assignPosition(/P07-UI/, '已更名样板职位');
   await assignPosition(/P07-SECOND/, '第二个样板职位');
   await visit(desktop, base, 'M3 base');
-  const second = dictionary.getByText(/P07-SECOND.*第二个样板职位.*启用/);
+  const searchPosition = dictionary.getByRole('searchbox');
+  const second = dictionary.getByText(/P07-SECOND.*第二个样板职位/);
+  await searchPosition.fill('p07-second');
+  await second.waitFor();
+  assert.equal(await dictionary.getByText(/P07-UI/).count(), 0);
+  await searchPosition.fill('no-such-position');
+  await dictionary.getByText('没有匹配的职位。').waitFor();
+  await searchPosition.fill('第二个');
+  await second.locator('..').getByText('启用', { exact: true }).waitFor();
   await second.locator('..').getByRole('button', { name: '编辑', exact: true }).click();
   await dictionary.getByRole('checkbox', { name: '启用' }).uncheck();
   await dictionary.locator('textarea[name=reason]').fill('P07 browser disable');
   await button(dictionary, '保存职位').click();
-  await dictionary.getByText(/P07-SECOND.*停用/).waitFor();
+  await second.locator('..').getByText('停用', { exact: true }).waitFor();
+  await searchPosition.clear();
   await visit(desktop, person, 'P07 browser roster person');
   await desktop.getByText('第二个样板职位', { exact: true }).waitFor();
   await assignPosition('未标注', '未标注');
@@ -268,6 +280,8 @@ try {
   await visit(reader, '/account/organizations/' + fixture.Organization, '组织浏览');
   await reader.getByRole('link', { name: '查看开放的直属名单', exact: true }).click();
   const rosterItems = reader.getByRole('region', { name: /的直属成员$/ }).getByRole('listitem');
+  await reader.getByRole('combobox', { name: '每页条数' }).click();
+  await reader.getByRole('option', { name: '50', exact: true }).click();
   await button(reader, '下一页').click();
   await button(reader, '上一页').and(reader.locator('button:enabled')).waitFor();
   await desktop.goto(origin + org + '?action=rename');

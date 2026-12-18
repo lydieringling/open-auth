@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Alert from '@mui/material/Alert';
-import Button from '@mui/material/Button';
+import CursorControls from '../../components/common/CursorControls';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
@@ -57,22 +57,13 @@ export default function GrantForm({ application, upstream, onSuccess, onConflict
             setMember('');
           }} />
           <Resource query={members}>{(page) => page.data.length ? (
-            <>
-              <Field label={t('navigation:pages.members')} select value={selectedMember?.membership_id ?? ''}
+            <Field label={t('navigation:pages.members')} select value={selectedMember?.membership_id ?? ''}
                 disabled={search.pending || members.loading} onChange={(event) => setMember(event.target.value)} required>
                 {page.data.map((row) => option(row.membership_id, <UserName user={row} noWrap
                   label={t('fields.personReference', { displayName: row.display_name, loginName: row.login_name })} />))}
-              </Field>
-              <Stack direction="row" spacing={1}>
-                <Button disabled={!members.previous || members.loading || search.pending} onClick={() => { setMember(''); members.previous?.(); }}>
-                  {t('common:actions.previousPage')}
-                </Button>
-                <Button disabled={!members.next || members.loading || search.pending} onClick={() => { setMember(''); members.next?.(); }}>
-                  {t('common:actions.nextPage')}
-                </Button>
-              </Stack>
-            </>
+            </Field>
           ) : <Alert severity="info">{t('account.roster.empty')}</Alert>}</Resource>
+          <CursorControls {...members} loading={members.loading || search.pending} beforeChange={() => setMember('')} />
         </Stack>
       ) : source && <OrganizationSelect key={source + ':' + revision} label={t('fields.targetOrganization')} required
         path={organizationCandidates('grant_branch', { acting_org_id: actingOrgId, registration_id: application.id, upstream_id: source })}

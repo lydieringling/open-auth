@@ -28,7 +28,7 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   const { me, reload: reloadSession, savedTimeZone } = useSession();
   const lookupReceipt = me.kind !== 'cross_base';
   const notifications = useNotifications();
-  const [draft, setDraft] = useState<{ version?: string; name?: string; phone?: string; zone?: string }>({});
+  const [draft, setDraft] = useState<{ version?: string; name?: string; phone?: string; employee?: string; zone?: string }>({});
   const [submittedVersion, setSubmittedVersion] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const menuId = useId();
@@ -39,14 +39,16 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
   const [avatarError, setAvatarError] = useState<unknown>();
   const [uncertainAvatar, setUncertainAvatar] = useState(false);
   const name = draft.name ?? profile.display_name;
+  const employee = draft.employee ?? profile.employee_number ?? '';
   const phone = draft.phone ?? profile.phone ?? '';
   const zone = draft.zone ?? accountTimeZone(profile.time_zone);
   const displayName = name.trim();
   const contactPhone = phone.trim();
   const zoneChanged = zone !== accountTimeZone(profile.time_zone);
-  const changed = displayName !== profile.display_name.trim() || contactPhone !== (profile.phone ?? '').trim() || zoneChanged;
+  const employeeChanged = employee.trim() !== (profile.employee_number ?? '');
+  const changed = employeeChanged || displayName !== profile.display_name.trim() || contactPhone !== (profile.phone ?? '').trim() || zoneChanged;
   const conflict = changed && draft.version !== undefined && draft.version !== profile.version;
-  function edit(field: 'name' | 'phone' | 'zone', value: string, original: string) {
+  function edit(field: 'name' | 'phone' | 'employee' | 'zone', value: string, original: string) {
     setDraft((current) => ({ ...current, version: changed ? current.version : profile.version,
       [field]: value === original ? undefined : value }));
   }
@@ -107,6 +109,7 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
         disabled={!changed || conflict || !displayName || avatarDisabled}
         fields={() => ({
           display_name: displayName, phone: contactPhone, expected_version: profile.version,
+          ...(employeeChanged && { employee_number: employee.trim() }),
           ...(zoneChanged && { time_zone: zone }),
         })}
         onSuccess={(result) => {
@@ -159,6 +162,10 @@ export default function ProfileSection({ profile, refreshing, reloadProfile }: {
         <Field label={t('account.phoneOptional')} name="phone" type="tel" autoComplete="tel" value={phone}
           onChange={(event) => edit('phone', event.target.value, profile.phone ?? '')}
           slotProps={{ htmlInput: { maxLength: 32 } }} />
+        {profile.employee_number !== undefined && <Field name="employee_number" label={t('account.employeeNumber')}
+          helperText={t('account.employeeHint')} value={employee} autoComplete="off"
+          slotProps={{ htmlInput: { pattern: ' *[A-Za-z0-9._\\-]{0,64} *' } }}
+          onChange={event => edit('employee', event.target.value, profile.employee_number ?? '')} />}
         <TimeZoneField value={zone} onChange={(value) => edit('zone', value, accountTimeZone(profile.time_zone))} />
       </MutationForm>
     </Box>

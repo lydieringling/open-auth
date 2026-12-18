@@ -5,16 +5,19 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
-	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/memberactivity"
+	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -33,12 +36,14 @@ func New(db *sql.DB, avatars *Avatars, ops *operation.Store) *Service {
 }
 
 type View struct {
-	Display   string  `json:"display_name"`
-	Phone     *string `json:"phone"`
-	TimeZone  string  `json:"time_zone"`
-	HireDate  *string `json:"hire_date"`
-	HasAvatar bool    `json:"has_avatar"`
-	Version   uint64  `json:"version,string"`
+	EmployeeNumber *string    `json:"employee_number"`
+	PreviousLogin  *time.Time `json:"previous_login_at"`
+	Display        string     `json:"display_name"`
+	Phone          *string    `json:"phone"`
+	TimeZone       string     `json:"time_zone"`
+	HireDate       *string    `json:"hire_date"`
+	HasAvatar      bool       `json:"has_avatar"`
+	Version        uint64     `json:"version,string"`
 }
 
 func (p *Service) Read(ctx context.Context, a session.Actor) (View, error) {
@@ -51,9 +56,9 @@ func (p *Service) Read(ctx context.Context, a session.Actor) (View, error) {
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return out, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT a.display_name,a.phone,a.time_zone,CAST(a.hire_date AS CHAR),a.version,v.blob_id IS NOT NULL
-		FROM account a LEFT JOIN avatar v ON v.account_id=a.id WHERE a.id=?`, a.ID[:]).
-		Scan(&out.Display, &out.Phone, &out.TimeZone, &out.HireDate, &out.Version, &out.HasAvatar)
+	err = tx.QueryRowContext(ctx, `SELECT a.employee_number,s.previous_login_at,a.display_name,a.phone,a.time_zone,CAST(a.hire_date AS CHAR),a.version,v.blob_id IS NOT NULL
+		FROM account a JOIN sso_session s ON s.account_id=a.id AND s.sid=? LEFT JOIN avatar v ON v.account_id=a.id WHERE a.id=?`, a.SID[:], a.ID[:]).
+		Scan(&out.EmployeeNumber, &out.PreviousLogin, &out.Display, &out.Phone, &out.TimeZone, &out.HireDate, &out.Version, &out.HasAvatar)
 	if err != nil {
 		return out, err
 	}
@@ -127,24 +132,34 @@ func (p *Service) Phone(ctx context.Context, a session.Actor, key string, in Pho
 	return p.update(ctx, a, key, "profile_phone", in, in.Version, profileFields{phone: in.Phone, changePhone: true})
 }
 
+var employeePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
+
 type DetailsPatch struct {
-	Display  string  `json:"display_name"`
-	Phone    string  `json:"phone"`
-	TimeZone *string `json:"time_zone"`
-	Version  uint64  `json:"expected_version,string"`
+	EmployeeNumber *string `json:"employee_number,omitempty"`
+	Display        string  `json:"display_name"`
+	Phone          string  `json:"phone"`
+	TimeZone       *string `json:"time_zone"`
+	Version        uint64  `json:"expected_version,string"`
 }
 
 func (p *Service) UpdateDetails(ctx context.Context, a session.Actor, key string, in DetailsPatch) (operation.Result, error) {
 	in.Display, in.Phone = strings.TrimSpace(in.Display), strings.TrimSpace(in.Phone)
 	var input any = in
-	if in.TimeZone == nil {
+	if in.EmployeeNumber != nil {
+		number := strings.TrimSpace(*in.EmployeeNumber)
+		if !employeePattern.MatchString(number) {
+			return operation.Result{}, engine.ErrInput
+		}
+		in.EmployeeNumber = &number
+		input = in
+	} else if in.TimeZone == nil {
 		// Retain the original input fingerprint for existing profile receipts.
 		input = struct {
 			Display, Phone string
 			Version        uint64
 		}{in.Display, in.Phone, in.Version}
 	}
-	fields := profileFields{display: &in.Display, phone: cleanPhone(&in.Phone), timeZone: in.TimeZone, changePhone: true}
+	fields := profileFields{employee: in.EmployeeNumber, display: &in.Display, phone: cleanPhone(&in.Phone), timeZone: in.TimeZone, changePhone: true}
 	return p.update(ctx, a, key, "update_profile", input, in.Version, fields)
 }
 
@@ -164,8 +179,8 @@ func validDisplayName(name string) bool {
 }
 
 type profileFields struct {
-	display, phone, timeZone *string
-	changePhone              bool
+	display, phone, timeZone, employee *string
+	changePhone                        bool
 }
 
 func (p *Service) update(ctx context.Context, a session.Actor, key, action string, input any, version uint64, fields profileFields) (operation.Result, error) {
@@ -191,16 +206,38 @@ func updateFields(ctx context.Context, tx *sql.Tx, log memberactivity.Log, id uu
 		return err
 	}
 	var oldPhone *string
-	var oldTimeZone string
-	if fields.changePhone || fields.timeZone != nil {
-		if err := tx.QueryRowContext(ctx, "SELECT phone,time_zone FROM account WHERE id=?", id[:]).Scan(&oldPhone, &oldTimeZone); err != nil {
+	var oldTimeZone, oldEmployee string
+	if fields.changePhone || fields.timeZone != nil || fields.employee != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT phone,time_zone,COALESCE(employee_number,'') FROM account WHERE id=?", id[:]).Scan(&oldPhone, &oldTimeZone, &oldEmployee); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE account SET display_name=COALESCE(?,display_name),
-		phone=IF(?,?,phone),time_zone=COALESCE(?,time_zone),version=version+1 WHERE id=?`,
-		fields.display, fields.changePhone, fields.phone, fields.timeZone, id[:]); err != nil {
+		employee_number=IF(? IS NULL,employee_number,NULLIF(?,'')),phone=IF(?,?,phone),time_zone=COALESCE(?,time_zone),version=version+1 WHERE id=?`,
+		fields.display, fields.employee, fields.employee, fields.changePhone, fields.phone, fields.timeZone, id[:]); err != nil {
+		var duplicate *mysql.MySQLError
+		if errors.As(err, &duplicate) && duplicate.Number == 1062 && strings.Contains(duplicate.Message, "uq_account_employee_number") {
+			return authenticator.ErrEmployeeNumberTaken
+		}
 		return err
+	}
+	var changed []string
+	if fields.display != nil && *fields.display != previous {
+		changed = append(changed, "display_name")
+	}
+	if fields.employee != nil && *fields.employee != oldEmployee {
+		changed = append(changed, "employee_number")
+	}
+	if fields.timeZone != nil && *fields.timeZone != oldTimeZone {
+		changed = append(changed, "time_zone")
+	}
+	if err := memberfeed.Profile(ctx, tx, id, changed); err != nil {
+		return err
+	}
+	if fields.employee != nil && oldEmployee != *fields.employee {
+		if err := log.Record(ctx, tx, id, memberactivity.Change{Category: "identity", Action: "profile_employee_number", Result: "changed"}); err != nil {
+			return err
+		}
 	}
 	if fields.changePhone && (oldPhone == nil && fields.phone != nil ||
 		oldPhone != nil && (fields.phone == nil || *oldPhone != *fields.phone)) {
@@ -218,45 +255,7 @@ func updateFields(ctx context.Context, tx *sql.Tx, log memberactivity.Log, id uu
 			Before: &previous, After: fields.display}); err != nil {
 			return err
 		}
-		if err := publishDisplay(ctx, tx, log.Operation, id, *fields.display); err != nil {
-			return err
-		}
 		return directory.Publish(ctx, tx, log.Operation, uuid.Nil, directory.AffectedPerson{ID: id})
-	}
-	return nil
-}
-
-func publishDisplay(ctx context.Context, tx *sql.Tx, op, account uuid.UUID, name string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM app_registration r WHERE r.state IN ('active','paused')
-		AND r.sync_display_name AND (r.close_at IS NULL OR r.close_at>UTC_TIMESTAMP(6))
-		AND EXISTS(SELECT 1 FROM app_subject s WHERE s.registration_id=r.id AND s.account_id=? AND s.first_admitted_at IS NOT NULL)
-		ORDER BY r.id FOR UPDATE`, account[:])
-	if err != nil {
-		return err
-	}
-	var regs []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		regs = append(regs, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, id := range regs {
-		var subject string
-		if err := tx.QueryRowContext(ctx, "SELECT external_subject FROM app_subject WHERE registration_id=? AND account_id=?", id[:], account[:]).Scan(&subject); err != nil {
-			return err
-		}
-		_, err := delivery.Publish(ctx, tx, op, id, "display_name_changed", delivery.Payload{Scope: "subject", Subject: subject, DisplayName: name}, false)
-		if err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -355,6 +354,9 @@ func (p *Service) SetAvatar(ctx context.Context, a session.Actor, key string, ve
 				return operation.Result{}, err
 			}
 			if old != blob {
+				if err := memberfeed.Profile(ctx, tx, a.ID, []string{"avatar"}); err != nil {
+					return operation.Result{}, err
+				}
 				_, err = tx.ExecContext(ctx, `INSERT INTO avatar(account_id,blob_id,version,updated_at) VALUES (?,?,1,UTC_TIMESTAMP(6))
 					ON DUPLICATE KEY UPDATE blob_id=?,version=version+1,updated_at=UTC_TIMESTAMP(6)`, a.ID[:], dbx.NullableID(blob), dbx.NullableID(blob))
 				if err != nil {

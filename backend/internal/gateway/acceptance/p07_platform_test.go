@@ -347,7 +347,14 @@ func TestP07CrossBaseTimeZone(t *testing.T) {
 	business := p06PilotLogin(t, s, pilot, "p07-cross-alias", password)
 	var person struct{ ID string }
 	requestJSON(t, business, pilot.origin, "GET", "/protected", "", nil, &person, 200)
+	var last, afterQuick time.Time
+	if err := s.db.QueryRow("SELECT last_login_at FROM account WHERE id=?", created.ID[:]).Scan(&last); err != nil {
+		t.Fatal(err)
+	}
 	p06PilotQuickLogin(t, s, pilot, secondDevice, person.ID)
+	if err := s.db.QueryRow("SELECT last_login_at FROM account WHERE id=?", created.ID[:]).Scan(&afterQuick); err != nil || !last.Equal(afterQuick) {
+		t.Fatal("quick login advanced authentication history")
+	}
 	var deniedLaunch struct {
 		URL string `json:"launch_url"`
 	}
@@ -355,7 +362,7 @@ func TestP07CrossBaseTimeZone(t *testing.T) {
 	authorize := pilotRedirect(t, secondDevice, deniedLaunch.URL)
 	callback := pilotRedirect(t, secondDevice, authorize.String())
 	requestJSON(t, secondDevice, complete.origin, "GET", callback.RequestURI(), "", nil, nil, 403)
-	if count(t, complete.db, "SELECT COUNT(*) FROM pilot_person WHERE kind='mapped'") != 0 {
+	if count(t, complete.db, "SELECT COUNT(*) FROM pilot_session") != 0 || count(t, complete.db, "SELECT COUNT(*) FROM pilot_person WHERE kind='mapped'") != 0 {
 		t.Fatal("a complete-mapping app created a business user without a verified person")
 	}
 	ops := pilot.maintainer(t)
@@ -375,7 +382,7 @@ func TestP07CrossBaseTimeZone(t *testing.T) {
 	requestJSON(t, business, pilot.origin, "GET", "/activities", "", nil, &beforeTime, 200)
 	var subject application.KnownSubject
 	appCall(t, s, pilot.app.AppCredential, "GET", "/subjects/"+created.ID.String(), nil, &subject, 200)
-	if subject.Subject != created.ID.String() || subject.TimeZone != "" {
+	if subject.Kind != "cross_base" || subject.Subject != created.ID.String() || subject.TimeZone != "" {
 		t.Fatal("ungranted time zone was returned or the stable subject changed")
 	}
 	f.lifecycle(t, pilot.app.ID, "", "configure", "2", map[string]any{"sync_time_zone": true}, 200)

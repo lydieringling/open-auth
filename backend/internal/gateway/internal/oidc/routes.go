@@ -164,6 +164,12 @@ func (g Routes) login(w http.ResponseWriter, r *http.Request) {
 	}
 	g.cookies.Set(w, "interaction", "", -1, true)
 	g.cookies.Set(w, "sso", result.Session, 43200, true)
+	// Finish the same-origin form submission before navigating to a registered
+	// external callback. Preserve the 303 contract for non-HTML clients.
+	if !strings.HasPrefix(result.Redirect, g.Origin+"/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		webui.ContinueAuthorization(w, result.Redirect)
+		return
+	}
 	http.Redirect(w, r, result.Redirect, http.StatusSeeOther)
 }
 

@@ -33,7 +33,7 @@ const directoryLimit = 250;
 
 export default function OrganizationBrowser() {
   const { t } = useTranslation(['management', 'navigation', 'errors']);
-  const { me } = useSession();
+  const { me, reload } = useSession();
   const { orgId } = useParams();
   const { pathname, state } = useLocation();
   const desktop = useMediaQuery((theme: Theme) => theme.breakpoints.up('md'));
@@ -51,21 +51,22 @@ export default function OrganizationBrowser() {
   const duties = new Set(me.duties.map((relation) => relation.organization_id));
   const selected = id ?? me.base_id;
   const direct = members.has(selected);
-  const ancestry = useResource<DirectoryNode[]>(me.base_id !== EMPTY_ID ? nodePath(selected) : null);
-  const directory = useResource<Organization[]>(search.trim() && me.base_id !== EMPTY_ID ? '/management/directory' : null);
+  const scope = JSON.stringify([me.id, me.base_id, me.memberships, me.duties, revision]);
+  const ancestry = useResource<DirectoryNode[]>(me.base_id !== EMPTY_ID ? nodePath(selected) : null, undefined, scope);
+  const directory = useResource<Organization[]>(search.trim() && me.base_id !== EMPTY_ID ? '/management/directory' : null, undefined, scope);
   const relations = [...new Map([...me.memberships, ...me.duties].map((relation) => [relation.organization_id, relation])).values()];
   const title = t('navigation:pages.browseOrganizations');
   const row = ancestry.data?.at(-1);
-  const showDetail = Boolean(id) && treeLocation !== id;
+  const showDetail = Boolean(id) && (pathname.endsWith('/members') || treeLocation !== id);
   const rosterOnly = pathname.endsWith('/members');
   const paths = ancestry.data ? [ancestry.data] : undefined;
-  const refresh = () => { ancestry.reload(); directory.reload(); setRevision((value) => value + 1); };
+  const refresh = () => { reload(); setRevision((value) => value + 1); };
 
   useEffect(() => {
     if (!id || focusRequested.current !== id || !ancestry.data) return;
     const frame = requestAnimationFrame(() => {
       const active = treeRegion.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-      (active ?? treeRegion.current)?.focus();
+      (active ?? treeRegion.current)?.focus({ preventScroll: !reveal });
       focusRequested.current = undefined;
     });
     return () => cancelAnimationFrame(frame);
@@ -90,7 +91,7 @@ export default function OrganizationBrowser() {
   return (
     <PageContainer title={title} onRefresh={refresh} back={id && (desktop || showDetail) ? (desktop
       ? { to: treePath }
-      : { label: t('workspace.treeBack'), onClick: () => { focusRequested.current = id; setTreeLocation(id); } }) : undefined} breadcrumbs={[
+      : { label: t('workspace.treeBack'), onClick: () => openNode(id, true) }) : undefined} breadcrumbs={[
       { title: t('navigation:pages.account'), path: '/account' },
       id ? { title, path: treePath } : { title },
       ...(id ? [{ title: row?.name ?? t('organizations.organization.details') }] : []),
@@ -101,7 +102,12 @@ export default function OrganizationBrowser() {
         </Button>}>{t('workspace.noBase')}</Alert>
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(220px, 1fr) minmax(0, 2fr)' }, gap: 2 }}>
-          <Box sx={{ display: { xs: showDetail ? 'none' : 'block', md: 'block' }, minWidth: 0 }}>
+          <Box sx={{ display: { xs: showDetail ? 'none' : 'block', md: 'block' }, minWidth: 0,
+            alignSelf: 'start', position: { md: 'sticky' }, top: 'calc(var(--page-title-height, 0px) + 16px)',
+            // Scroll inside the outlined section so its edges stay visible.
+            '& > section': { maxHeight: { md: 'calc(100dvh - 112px - var(--page-title-height, 0px))' },
+              overflowY: { md: 'auto' }, scrollPaddingBlock: 12 },
+          }}>
             <Section title={t('workspace.tree')} action={!desktop && row && id && (
               <Button size="small" variant="outlined" onClick={() => openNode(selected)}>{t('filters.openOrganization')}</Button>
             )}>
@@ -124,8 +130,11 @@ export default function OrganizationBrowser() {
                   ? 'workspace.treeSearchComplete' : 'workspace.treeSearchScope')} />
               {search.trim() && <Resource query={directory}>{(data) => <DirectoryMatches data={data} needle={search.trim()}
                 onSelect={(next) => { setSearch(''); setReveal((value) => value + 1); openNode(next); }} />}</Resource>}
-              <Box ref={treeRegion} tabIndex={-1} sx={{ overflow: 'auto', maxHeight: { xs: '62dvh', md: 'min(64dvh, 40rem)' }, pr: 0.25 }}>
-                <OrganizationTree key={me.base_id + ':' + revision + ':' + reveal} selected={selected} paths={paths}
+              <Box ref={treeRegion} tabIndex={-1} sx={{
+                overflow: { xs: 'auto', md: 'visible' }, maxHeight: { xs: '62dvh', md: 'none' },
+                borderBlock: { xs: '1px solid', md: 'none' }, borderColor: 'divider', pr: 0.25,
+              }}>
+                <OrganizationTree key={scope} reveal={reveal} selected={selected} paths={paths}
                   onSelect={(next, _, hasChildren) => openNode(next, !desktop && hasChildren, desktop || hasChildren)}
                   describe={(node, path, duplicateName) => <>
                     <Typography variant="caption" color="text.secondary">

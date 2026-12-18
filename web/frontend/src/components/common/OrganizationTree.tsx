@@ -21,8 +21,9 @@ interface Branch {
 
 const emptyPaths: DirectoryNode[][] = [];
 
-export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, selected, onSelect, describe, system = false, includeArchived = false }: {
+export default function OrganizationTree({ root = EMPTY_ID, reveal = 0, paths = emptyPaths, selected, onSelect, describe, system = false, includeArchived = false }: {
   root?: string;
+  reveal?: number;
   paths?: DirectoryNode[][];
   selected?: string;
   onSelect: (id: string, name: string, hasChildren: boolean) => void;
@@ -30,11 +31,23 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
   system?: boolean;
   includeArchived?: boolean;
 }) {
-  const { t } = useTranslation(['management', 'common']);
+  const { t, i18n } = useTranslation(['management', 'common']);
   const [branches, setBranches] = useState<Record<string, Branch>>({});
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const active = useRef(new Map<string, AbortController>());
   const defaultExpanded = paths.flatMap((path) => path.slice(0, -1).map((node) => node.id));
+  const ancestors = defaultExpanded.join(',');
+  const lastReveal = useRef(0);
+  useEffect(() => {
+    if (!ancestors) return;
+    const force = lastReveal.current !== reveal;
+    lastReveal.current = reveal;
+    setOverrides(current => {
+      const next = { ...current };
+      for (const id of ancestors.split(',')) next[id] = force || (current[id] ?? true);
+      return next;
+    });
+  }, [ancestors, reveal]);
   const expanded = [...new Set([...defaultExpanded, ...Object.keys(overrides)])].filter((id) => overrides[id] ?? true);
   const openBranches = [root, ...expanded].join(',');
   const select = (id: string) => {
@@ -86,7 +99,7 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
     const branch = branches[parent];
     const nodes = new Map(paths.flat().filter((node) => node.parent_id === parent).map((node) => [node.id, node]));
     branch?.nodes.forEach((node) => nodes.set(node.id, node));
-    const sorted = [...nodes.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    const sorted = [...nodes.values()].sort((a, b) => a.name.localeCompare(b.name, i18n.language));
     return (
       <>
         {sorted.map((node) => {

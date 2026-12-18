@@ -1,11 +1,9 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import domain from './zh-CN/domain';
 
 export function useDomainLabel() {
-  const { t } = useTranslation('domain');
-
-  return useCallback((value: string) => {
-    return Object.hasOwn(domain, value) ? t(value as keyof typeof domain) : value;
-  }, [t]);
+  const { i18n } = useTranslation('domain');
+  const labels = i18n.getResourceBundle(i18n.resolvedLanguage ?? i18n.language, 'domain');
+  return useCallback((value: string) =>
+    labels && Object.hasOwn(labels, value) ? String(labels[value]) : value, [labels]);
 }

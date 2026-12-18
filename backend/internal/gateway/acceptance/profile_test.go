@@ -26,7 +26,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"golang.org/x/oauth2"
 	"open-auth/internal/authenticator/application"
-	"open-auth/internal/authenticator/delivery"
+
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/authenticator/profile"
@@ -347,8 +347,10 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 	f.s.avatars = profile.NewAvatars(db)
 	f.s.rebuild(t)
 	a, b := f.register(t, "profile-a"), f.register(t, "profile-b")
-	f.lifecycle(t, a.ID, "", "configure", "1", map[string]any{"sync_display_name": true}, 200)
+	f.lifecycle(t, a.ID, "", "configure", "1", map[string]any{"sync_display_name": true, "member_sharing": map[string]any{"profile_events": true}}, 200)
 	before := f.admit(t, a, "profile-a")
+	var start application.MemberPage
+	appCall(t, f.s, a.AppCredential, "POST", "/members/start", map[string]any{}, &start, 200)
 	f.admit(t, b, "profile-b")
 	var self, manager profile.View
 	getProfile := func(client *http.Client, out *profile.View) {
@@ -502,18 +504,14 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 	if len(roster()) != 0 {
 		t.Fatal("old validator must leave the original available without a thumbnail")
 	}
-	if count(t, f.s.db, "SELECT COUNT(*) FROM outbox_event") != 1 {
-		t.Fatal("private profile fields entered the application event stream")
+	if count(t, f.s.db, "SELECT COUNT(*) FROM outbox_event") != 0 {
+		t.Fatal("profile data entered security events")
 	}
-	worker := delivery.Worker{DB: f.s.db}
-	if err := worker.Step(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var events application.PullResult
-	params := map[string]string{"stream_epoch": before.Epoch, "acked_seq": "0"}
-	appCall(t, f.s, a.AppCredential, "POST", "/events/pull", params, &events, 200)
-	if len(events.Events) != 1 || events.Events[0].DisplayName != "M3 synced name" {
-		t.Fatal("authorized display-name sync absent")
+	var events application.MemberPage
+	params := map[string]any{"stream_epoch": start.Epoch}
+	appCall(t, f.s, a.AppCredential, "POST", "/members/pull", params, &events, 200)
+	if len(events.Events) != 1 || events.Events[0].Type != "profile_changed" || events.Events[0].Subject != before.Subject || len(events.Events[0].Fields) != 1 || events.Events[0].Fields[0] != "display_name" {
+		t.Fatalf("profile projection %+v", events)
 	}
 	var snapshot application.Snapshot
 	appCall(t, f.s, a.AppCredential, "POST", "/events/reconcile", map[string]string{"reason": "scheduled"}, &snapshot, 200)
@@ -521,11 +519,7 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 		t.Fatal("authorized display name missing from snapshot")
 	}
 	f.lifecycle(t, a.ID, "", "configure", "2", map[string]any{"sync_display_name": false}, 200)
-	events = application.PullResult{}
-	appCall(t, f.s, a.AppCredential, "POST", "/events/pull", params, &events, 200)
-	if len(events.Events) != 1 || events.Events[0].Type != "watermark" || events.Events[0].DisplayName != "" || events.Events[0].Subject != "" {
-		t.Fatal("old display-name event was not filtered at pull time")
-	}
+	appCall(t, f.s, a.AppCredential, "POST", "/members/pull", params, nil, 403)
 	var stripped application.Snapshot
 	appCall(t, f.s, a.AppCredential, "POST", "/events/reconcile", map[string]any{"snapshot_ref": snapshot.Ref, "offset": 0}, &stripped, 200)
 	if len(stripped.Items) != 1 || stripped.Items[0].DisplayName != "" || stripped.Watermark != snapshot.Watermark {

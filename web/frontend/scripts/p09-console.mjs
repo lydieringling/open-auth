@@ -697,6 +697,8 @@ async function verifyPersonalRequests(page) {
   await page.goto(fixture.origin + '/account/requests');
   const next = page.getByRole('button', { name: '下一页' });
   await next.waitFor();
+  await page.getByRole('combobox', { name: '每页条数' }).click();
+  await page.getByRole('option', { name: '50', exact: true }).click();
   await page.route('**/requests/page?*', (route) => route.fulfill({ status: 400, json: {} }), { times: 1 });
   await next.click();
   await page.getByRole('button', { name: '返回第一页' }).click();

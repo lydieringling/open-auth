@@ -354,6 +354,9 @@ func (s *Service) startSession(ctx context.Context, tx *sql.Tx, account uuid.UUI
 	_, err = tx.ExecContext(ctx, `INSERT INTO sso_session (sid,account_id,fingerprint_version,cookie_digest,auth_epoch,
 		credential_epoch,recovery_generation,authenticated_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)`, state.id[:], account[:],
 		fp.Version, fp.Digest[:], epoch, state.credentialEpoch, state.generation, now, state.expiresAt)
+	if err == nil {
+		err = s.authority.RecordLogin(ctx, tx, account, state.id, now)
+	}
 	return state, secret, err
 }
 

@@ -65,3 +65,14 @@ func TestFrontendReadsCurrentBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestContinueAuthorization(t *testing.T) {
+	w := httptest.NewRecorder()
+	ContinueAuthorization(w, `https://app.example.test/callback?code=a&state=b"><script>`)
+	body := w.Body.String()
+	if w.Code != 200 || w.Header().Get("Location") != "" || w.Header().Get("Referrer-Policy") != "no-referrer" ||
+		w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "default-src 'none'") ||
+		!strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, "code=a&amp;state=b") || strings.Contains(body, "<script>") {
+		t.Fatal("unexpected authorization continuation response")
+	}
+}

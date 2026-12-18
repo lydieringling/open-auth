@@ -115,3 +115,14 @@ func (f *Pages) render(w http.ResponseWriter, data map[string]string, status int
 func (f *Pages) Logout(w http.ResponseWriter, action, confirmation string) {
 	f.render(w, map[string]string{"logout-action": action, "logout-confirmation": confirmation}, http.StatusOK)
 }
+
+// ContinueAuthorization accepts only the engine's validated redirect URI.
+// The document has no external resources, scripts, or form targets.
+func ContinueAuthorization(w http.ResponseWriter, callback string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	target := html.EscapeString(callback)
+	w.Write([]byte(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=` + target + `"><title>OpenAuth</title><a href="` + target + `">继续前往应用 / Continue</a></html>`))
+}
