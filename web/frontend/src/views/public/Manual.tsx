@@ -94,7 +94,7 @@ export default function Manual() {
           '&:hover': { color: 'primary.main', textDecoration: 'underline' },
         },
         '& :target > a, & p a': { color: 'primary.main' },
-        '& > h2:not(:first-child), & > section': { mt: 4, pt: 3, borderTop: 1, borderColor: 'divider' },
+        '& > h2:not(:first-of-type), & > section': { mt: 4, pt: 3, borderTop: 1, borderColor: 'divider' },
         '& h3': { mt: 2.5, mb: 1 },
         '& p, & li': { my: 1, lineHeight: 1.9 },
         '& ol, & ul': { pl: 3, my: 1 },

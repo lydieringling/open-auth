@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/application"
 	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/memberactivity"
@@ -109,6 +110,9 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 		if err != nil {
 			return operation.Result{}, err
 		}
+		if err = application.OrganizationScopeChanged(ctx, tx, memberactivity.Log{Operation: op, Actor: a.ID, Org: base}, id, false); err != nil {
+			return operation.Result{}, err
+		}
 		before, err := entitlement.ForAccount(ctx, tx, in.Candidate, base, apps)
 		if err != nil {
 			return operation.Result{}, err
@@ -183,7 +187,13 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 			if account != in.Account || target != org.ID {
 				return operation.Result{}, authenticator.ErrForbidden
 			}
+			if err := closeAppointmentRequests(ctx, tx, id); err != nil {
+				return operation.Result{}, err
+			}
 			if err := organization.EndMembership(ctx, tx, id, change); err != nil {
+				return operation.Result{}, err
+			}
+			if err := syncTasks(ctx, tx, base); err != nil {
 				return operation.Result{}, err
 			}
 			affected.FormerOrganization = org.ID
@@ -313,6 +323,9 @@ func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uu
 			if _, err := tx.ExecContext(ctx, "UPDATE organization SET state='archived',version=version+1 WHERE id=?", id[:]); err != nil {
 				return operation.Result{}, err
 			}
+			if err = application.OrganizationScopeChanged(ctx, tx, memberactivity.Log{Operation: op, Actor: a.ID, Org: base}, id, true); err != nil {
+				return operation.Result{}, err
+			}
 			log := memberactivity.Log{Operation: op, Actor: a.ID, Org: in.Org}
 			for _, person := range affected {
 				if err := recordDuty(ctx, tx, log, person.ID, org.Name, "removed"); err != nil {
@@ -402,6 +415,9 @@ func (p *Service) ChangeDuty(ctx context.Context, a session.Actor, key string, i
 			if err := organization.EndDuty(ctx, tx, org.ID, in.Remove); err != nil {
 				return operation.Result{}, err
 			}
+			if err := syncTasks(ctx, tx, base); err != nil {
+				return operation.Result{}, err
+			}
 		}
 		if in.Account != uuid.Nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE organization_custody c JOIN admin_duty d ON d.org_id=c.org_id AND d.account_id=? AND d.live_slot=1
@@ -437,12 +453,5 @@ func recordDuty(ctx context.Context, tx *sql.Tx, log memberactivity.Log, person 
 	if err := log.Record(ctx, tx, person, memberactivity.Change{Category: "organization", Action: "change_duty", Result: result, Label: name}); err != nil {
 		return err
 	}
-	if result != "removed" {
-		return nil
-	}
-	date, err := account.RestoreHireDate(ctx, tx, person)
-	if err != nil || date == nil {
-		return err
-	}
-	return log.Record(ctx, tx, person, memberactivity.Change{Category: "identity", Action: "change_hire_date", Result: "defaulted", After: date})
+	return nil
 }

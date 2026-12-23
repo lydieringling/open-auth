@@ -24,3 +24,5 @@
 024_autonomous_sessions.sql
 025_employee_and_login.sql
 026_member_sharing.sql
+027_personnel.sql
+028_personnel_review.sql

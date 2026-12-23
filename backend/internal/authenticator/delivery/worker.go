@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator/filebinding"
 	"open-auth/internal/dbx"
 )
 
@@ -131,13 +132,35 @@ func (w Worker) Maintain(ctx context.Context) error {
 			AND NOT (event_type='registration_changed' AND safe_payload->>'$.registration_state' <=> 'closed')
 			ORDER BY materialized_at LIMIT 500`,
 		"DELETE FROM reconcile_batch WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 500",
-		"DELETE FROM audit_entry WHERE retain_until<=UTC_TIMESTAMP(6) ORDER BY retain_until LIMIT 500",
 	} {
 		if _, err := w.DB.ExecContext(ctx, query); err != nil {
 			return err
 		}
 	}
-	return nil
+	return w.pruneAudit(ctx)
+}
+
+func (w Worker) pruneAudit(ctx context.Context) error {
+	tx, err := dbx.Begin(ctx, w.DB)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var cutoff time.Time
+	var expiringUploads bool
+	if err = tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6), EXISTS(SELECT 1 FROM audit_entry
+ WHERE retain_until<=UTC_TIMESTAMP(6) AND action='personnel_file_upload' AND outcome='success')`).Scan(&cutoff, &expiringUploads); err != nil {
+		return err
+	}
+	if expiringUploads {
+		if err = filebinding.PreserveExpiring(ctx, tx, cutoff); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM audit_entry WHERE retain_until<=? ORDER BY retain_until LIMIT 500", cutoff); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (w Worker) Run(ctx context.Context, closeDue func(context.Context) error) {

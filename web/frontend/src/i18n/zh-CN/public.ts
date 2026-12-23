@@ -1,6 +1,6 @@
 export default {
   notFound: {
-    title: '404 · 页面不存在',
+    title: '未找到页面',
     description: '你访问的页面可能已移动，或链接地址有误。',
   },
   overview: {
@@ -32,7 +32,7 @@ export default {
     expand: '展开小节',
     collapse: '收起小节',
     backToContents: '返回目录',
-    introduction: '从首次登录到启动应用，按当前任务查阅。接入开发人员可直接查看下方的指南与协议。',
+    introduction: '按当前任务查阅账号与资料、组织管理、成员档案和应用使用。应用维护人员可继续查看接入指南与协议。',
     documents: {
       title: '接入文档',
       tableLabel: '文档表格',

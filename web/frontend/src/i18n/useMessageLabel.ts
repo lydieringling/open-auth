@@ -17,13 +17,14 @@ export function useMessageLabel() {
   const label = useDomainLabel();
   const actionLabel = useActivityActionLabel();
   return (message: Message): string => {
-    if (message.kind !== 'member_change') {
+    if (message.kind !== 'member_change' && message.kind !== 'personnel') {
       return t(`messages.${message.kind}`, { kind: label(message.request_kind), organization: message.organization });
     }
     const changes = message.changes ?? [];
+    const fallback = t(message.kind === 'personnel' ? 'messages.personnelChange' : 'messages.memberChange');
     if (changes.length === 1) {
-      return actionLabel(changes[0].action, t('messages.memberChange'));
+      return actionLabel(changes[0].action, fallback);
     }
-    return changes.length ? t('messages.memberChanges', { count: changes.length }) : t('messages.memberChange');
+    return changes.length ? t(message.kind === 'personnel' ? 'messages.personnelChanges' : 'messages.memberChanges', { count: changes.length }) : fallback;
   };
 }

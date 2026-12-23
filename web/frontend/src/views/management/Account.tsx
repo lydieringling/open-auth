@@ -20,11 +20,15 @@ import LoginAliasForm from '../../components/forms/LoginAliasForm';
 import OrganizationSelect, { organizationCandidates, relationLabel } from '../../components/forms/OrganizationSelect';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useSession } from '../../router/session';
+import { canViewPersonnel, personalPersonnelPath } from '../../hooks/usePersonnelWorkspace';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import AccountOverview from './AccountOverview';
 import Messages from './Messages';
 import ProfileSection from './ProfileSection';
 import { completeGuideStep } from './personalPreferences';
+
+import { lazy, Suspense } from 'react';
+const Personnel = lazy(() => import('./PersonalPersonnel'));
 
 export default function Account() {
   const { t } = useTranslation('navigation');
@@ -39,6 +43,7 @@ export default function Account() {
       <Messages embedded />
     </PageContainer>;
   }
+  if (params.get('view') === 'personnel' && canViewPersonnel(me)) return <Suspense fallback={<LoadingSkeleton shape="fields" />}><Personnel /></Suspense>;
   if (params.get('view') === 'profile') return <ProfileView />;
   if (params.get('view') === 'security' && me.kind !== 'cross_base') return <SecurityView />;
   return <AccountOverview />;
@@ -68,10 +73,13 @@ function ProfileView() {
       {profile.error !== undefined && <Failure error={profile.error} retry={profile.reload} />}
       {!data && profile.loading && <LoadingSkeleton shape="fields" />}
       {data && <>
-        <Typography>{t('hireDate.label')} · {data.hire_date ?? t('hireDate.empty')}</Typography>
         <ProfileSection profile={data} refreshing={profile.loading || Boolean(profile.error)} reloadProfile={profile.reload} />
       </>}
     </Section>
+    {canViewPersonnel(me) && <Section title={t('navigation:pages.personalPersonnel')}
+      action={<Button component={Link} to={personalPersonnelPath} variant="outlined">{t('account.viewPersonnel')}</Button>}>
+      <Typography variant="body2" color="text.secondary">{t('account.personnelDescription')}</Typography>
+    </Section>}
     {me.kind === 'cross_base' && <SelfAlias />}
   </PageContainer>;
 }

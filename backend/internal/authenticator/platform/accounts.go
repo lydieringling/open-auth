@@ -90,9 +90,9 @@ func (p *Service) createAccount(ctx context.Context, tx *sql.Tx, base uuid.UUID,
 	if in.Kind == "" {
 		in.Kind = account.Standard
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,kind,state,created_at,hire_date)
-		VALUES (?,?,?,?,?,'pending',UTC_TIMESTAMP(6),IF(?='standard',DATE(TIMESTAMPADD(HOUR,8,UTC_TIMESTAMP(6))),NULL))`,
-		id[:], dbx.NullableID(base), login, in.DisplayName, in.Kind, in.Kind); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,kind,state,created_at)
+		VALUES (?,?,?,?,?,'pending',UTC_TIMESTAMP(6))`,
+		id[:], dbx.NullableID(base), login, in.DisplayName, in.Kind); err != nil {
 		return operation.Result{}, err
 	}
 	if err := p.engine.ProvisionSubject(ctx, tx, id); err != nil {
@@ -218,6 +218,11 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 			return operation.Result{}, err
 		}
 		if !nowActive {
+			if wasActive && base != uuid.Nil {
+				if err := invalidateHRAccount(ctx, tx, base, id, a.ID, op); err != nil {
+					return operation.Result{}, err
+				}
+			}
 			if err := account.InvalidateCredentials(ctx, tx, id); err != nil {
 				return operation.Result{}, err
 			}

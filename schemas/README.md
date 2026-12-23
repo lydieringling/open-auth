@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 16。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
+MySQL 基线版本 18。使用 MySQL 8.4 / InnoDB，空库按清单运行，最后一步写入基线标记。已有数据库执行对应的追加迁移。MySQL DDL 可隐式提交，中断后先核对已应用结构。 [基线清单](mysql/baseline.txt) · [归档约定](archive/README.md)
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -30,6 +30,9 @@ MySQL 基线版本 16。使用 MySQL 8.4 / InnoDB，空库按清单运行，最�
 | [024](mysql/024_autonomous_sessions.sql) | A 登记会话策略 | `app_registration.session_policy` 和 `app_directory.local_accounts` |
 | [025](mysql/025_employee_and_login.sql) | A 员工编号和 SSO 登录时间 | 全局可空唯一编号、登记授权、账号最近登录与会话上次登录快照 |
 | [026](mysql/026_member_sharing.sql) | A 成员订阅 | member_feed、member_feed_event、member_feed_barrier，合并显示名变更 |
+| [027](mysql/027_personnel.sql) | P-11 档案、审批、文件引用和三流 | personnel_*、stream_*，退役旧账号人事列、职位赋值和共享进度 |
+| [028](mysql/028_personnel_review.sql) | P-11 G1 修复 | 新增授权版本变更记录与共享核对稿。旧精确组织策略继续按原 ID 匹配 |
+| [MongoDB 004](mongo/004_personnel.js) | P-11 不可变原件 | `personnel_blob` |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 | [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
 | [MongoDB 003](mongo/003_avatar_thumbnail.js) | P-09 授权名单头像 | `avatar_blob.thumbnail_jpeg`，可选 |
@@ -60,7 +63,17 @@ MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版�
 12. 对版本 13 执行 [024](mysql/024_autonomous_sessions.sql)，核对版本 14。旧登记的策略为 `managed`，其目录策略和交付水位沿用原值。
 13. 对版本 14 执行 [025](mysql/025_employee_and_login.sql)，检查版本 15、唯一索引及默认关闭的字段授权。升级前的登录时间不回填。回退须停写，保留新数据副本后恢复升级前备份及对应构建，核对配对标识。只修改版本号无法回退。
 14. 对版本 15 停网关及工作器并备份，执行 [026](mysql/026_member_sharing.sql)，核对版本 16。无默认订阅，原显示名变更在发件箱和收件箱中原序号转换为无值水位。依赖该通知的应用开启资料订阅并重建。回退需停写恢复升级前备份与旧构建，保留升级后数据副本。
-15. 按 MongoDB 流程核对配对，启动对应构建。DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
+15. 版本 16 先执行下面的配套切换。已运行 027 后不得用旧网关连接。
+
+## P-11 配套切换与恢复
+
+1. 停止网关、工作器与业务消费者写入，按同一停写窗口备份 MySQL、MongoDB、业务库、配置与密钥版本。记录登记、授权版本、冻结及撤销水位。确认可恢复后，在副本运行 [预检](mysql/migrations/p11_preflight.sql)，核对账号、职位、字典、历史载荷及快照数量。
+2. 对基线 16 执行 [027](mysql/027_personnel.sql)，核对 `schema_baseline=17` 与 `personnel_candidate` 按来源、状态的数量。旧编号和开户日期只作线索。原任职保留赋值名称，缺少字典版本时标记冲突。重跑不覆盖核验结果。旧展示读取保留显示名、头像和时区，订阅全部重建，镜像显示名须重新授权。
+3. 对基线 17 执行 [028](mysql/028_personnel_review.sql)，核对 `schema_baseline=18`。在配对 MongoDB 按 001–004 检查集合与所有者。已有 003 时执行 [004](mongo/004_personnel.js)，按 [MongoDB 说明](mongo/README.md)核对权限。若有缺少绑定快照的旧申请，先按[档案材料说明](mongo/README.md#p-11-人事文件)停写执行 `open-auth backfill-personnel-file-bindings -config <配置>` 并核实待查项。停写执行 `open-auth verify-personnel-files -config <配置>`，核对配对、申请与决定及修订的材料引用、文件元数据和正文完整性。无文件也检查配对，确认结果为零错误后再开放。
+4. 备份旧业务目录库后执行 [目录升级](../backend/appdirectory/upgrade-p11.sql)，新库用 schema.sql。新流安装 [独立 DDL](../backend/appstreams/schema.sql)。停用旧 SDK 和旧前端。先启用同版网关与终端，确认匿名手册、版本、探针和登记。目录重新安装后再按新授权启动流，核对读权、订阅子集和 ACK。恢复时按现有恢复流程提升恢复代数并重做资格对账。
+5. 回退时先停写，另存切换后变更和已撤权清单。恢复同一窗口的旧双库、业务库、密钥和旧构建到隔离环境。补录切换后冻结、凭据撤销、授权收窄和业务变更，清除可能残留的旧副本，重建并复核。无法保留撤销界限时保持停用。不可只回退可执行文件。
+
+DDL 中断时按已落地的表、索引和版本前向补齐。 [MongoDB 初始化](mongo/README.md)
 
 ### 应用会话策略升级与回退
 

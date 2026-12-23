@@ -225,7 +225,7 @@ func (p *Service) call(ctx context.Context, path string, in, out any) error {
 }
 
 func (p *Service) subjectTimeZone(ctx context.Context, subject string) *time.Location {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.Issuer+"/v2/application/subjects/"+url.PathEscape(subject), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.Issuer+"/v3/application/subjects/"+url.PathEscape(subject), nil)
 	if err != nil {
 		return time.UTC
 	}

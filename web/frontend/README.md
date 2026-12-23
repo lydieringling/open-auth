@@ -24,7 +24,7 @@ OpenAuth 前端使用 React、TypeScript 和 Material UI 9.5.0。在本目录运
 
 ## 字体子集
 
-普通构建直接使用 [src/theme/fonts](src/theme/fonts) 中的 WOFF2 和 CSS。全页方案已确定采用同源 Noto Serif SC 和 `font-display: swap`。2026-12-13 重建得到界面 520、手册增量 119 个字形，数量随文案变化。界面常用字来自简体中文文案，手册额外字形来自 [任务正文](src/i18n/zh-CN/manual.md) 与后端嵌入的指南和协议。手册 CSS 随页面加载。两份 CSS 都排在 Fontsource 之后，以精确的 `unicode-range` 覆盖原始分片。未收录的汉字仍会按需请求原分片。
+普通构建直接使用 [src/theme/fonts](src/theme/fonts) 中的 WOFF2 和 CSS。全页方案已确定采用同源 Noto Serif SC 和 `font-display: swap`。增改界面文案、手册或接入协议后，应从最新正文重新生成子集，并核对冷缓存首屏的 4 个 WOFF2、384 KiB 上限。界面常用字来自简体中文文案，手册额外字形来自 [任务正文](src/i18n/zh-CN/manual.md) 与后端嵌入的指南和协议。手册 CSS 随页面加载。两份 CSS 都排在 Fontsource 之后，以精确的 `unicode-range` 覆盖原始分片。未收录的汉字仍会按需请求原分片。
 
 仅在更新字库或需要合并新文案的常用字时重新生成。在本目录完成 `npm ci` 后，使用独立 Python 环境执行以下命令。普通构建与运行无需 Python。
 

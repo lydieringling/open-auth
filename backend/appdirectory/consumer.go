@@ -74,7 +74,7 @@ func (c *Consumer) request(ctx context.Context, method, path string, input, outp
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.origin+"/v2/application/directory"+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, c.origin+"/v3/application/directory"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,6 @@
-# OpenAuth 业务应用接入指南 v2
+# OpenAuth 业务应用接入指南 v2 / v3
 
-接入方可使用 v2 接口在隔离环境联调。先与管理员确认登记的业务会话策略。平台管控登记按以下步骤接入，应用自主会话按下一节接入。
+登录和准入沿用 v2，主体、目录及分流读取使用 v3。先与管理员确认登记的业务会话策略。平台管控登记按以下步骤接入，应用自主会话按下一节接入。
 
 1. 向系统管理员提供应用名称、业务归属、完整 HTTPS 回调地址和所需人员映射模式。所有业务人员必须对应经核验的平台人员时，选择完整映射 `complete`。允许应用自有人员时，选择部分映射 `partial`。可准备 JPEG 或 PNG Logo，大小不超过 256 KiB，宽高各不超过 1024 像素。
 2. 区分 OIDC 客户端秘密和平台应用凭证。两种凭据都保存在业务后端，独立轮换，排查问题时使用脱敏日志。
@@ -33,7 +33,7 @@
 
 联调通过应用的受保护接口与已提交准入核对主体。覆盖已有其他业务会话、换号、过期、重放、换登记和发起后撤权。跨基地账号可从「我的应用」按基地选择已配置的快登入口。完整映射应用还须核验该账号对应的业务人员。
 
-接口细节见 [v2 业务应用接入协议](/v2/public/integration/protocol.md)。
+接口细节见 [v2 / v3 业务应用接入协议](/v2/public/integration/protocol.md)。
 
 ## 特殊账号与身份核验
 
@@ -43,7 +43,7 @@
 
 ## 按需接入组织目录
 
-1. 与系统管理员确认获准的组织根和所需字段。目录读取默认关闭，两种映射模式均可申请镜像或精确核验。职位标签与镜像职责须分别授权。
+1. 与系统管理员确认获准的组织根和所需字段。目录读取默认关闭，两种映射模式均可申请镜像或精确核验。镜像显示名与镜像职责须分别授权。
 2. 按目录的 `person_id` 核验和预配业务人员，按 `iss + sub` 关联登录主体。数据库同时约束同一平台人员和同一主体的重复绑定。完整映射的新增、导入和启用都须验证人员对应。部分映射可持有应用自有人员，启用其本地登录时由应用认证、停用和审计。
 3. 镜像应用在独立业务库逐页暂存同水位快照，校验后原子安装，顺序幂等应用变更组。人员离开授权范围时移除活动镜像，保留原业务人员键及记录采用的关系版本。应用自行维护业务组织、角色、审批和分类规则。
 4. 为目录和安全事件运行独立的同步任务。目录等待重建或超出时效时暂停依赖现行关系的写入，或逐次在线核验。以持久投影、已确认水位和真实业务响应验证恢复。 [应用组织目录协议](/v2/public/integration/protocol.md#应用组织目录)
@@ -51,42 +51,31 @@
 
 ## 按需读取用户展示数据
 
-1. 请系统管理员在「应用登记」打开目标应用的「接入配置」，按需勾选显示名、头像缩略图、员工编号和账户时区，保存配置。仅需要头像时可以单独开启头像。
-2. 从成功准入的结果取 `sub`，由业务后端携带该登记的 `Authorization: Bearer <应用凭证>` 调用 `GET /v2/application/subjects/{sub}`。不要把应用凭证交给浏览器。
-3. 获准后将 `employee_number` 作为自填字符串展示，保留前导零，不作为绑定或权限依据。使用 `display_name` 作为纯文本。将 `avatar_thumbnail` 作为 JPEG 解码，或在允许内嵌图片的页面给它加上 `data:image/jpeg;base64,` 前缀用于图片显示。字段缺省或解码失败时显示默认头像。
-4. 联调时分别关闭各项授权，验证下次查询省略对应字段，应用不再沿用旧值。再清除头像，确认显示名、时区和资格判定不受影响。详见[可选业务展示数据](/v2/public/integration/protocol.md#可选业务展示数据)。
+平台资料为业务应用提供可选的用户展示信息，适用于两种业务会话策略。显示名、头像缩略图及账户时区各有独立的字段授权。身份关联始终使用 `iss + sub`，准入和本地业务权限分别由各自的流程核验。
 
-## 按需读取账户时区
+1. 请系统管理员在「应用登记」打开目标应用的「接入配置」，按展示需求分别选择平台资料的读取字段，保存配置。目录镜像中用于人员预配的显示名另行授权。
+2. 从成功准入的结果取 `sub`，由业务后端携带该登记的 `Authorization: Bearer <应用凭证>` 调用 `GET /v3/application/subjects/{sub}`。不要把应用凭证交给浏览器。
+3. 使用 `display_name` 作为纯文本，缺省时采用应用内的名称。将 `avatar_thumbnail` 作为 JPEG 解码，或在允许内嵌图片的页面给它加上 `data:image/jpeg;base64,` 前缀，缺省或解码失败时显示默认头像。用 `time_zone` 按账户偏好展示时间点，缺省时使用应用默认时区。接口间交换 UTC 时刻，业务归日使用约定的业务时区。
+4. 依据最新的成功响应分别更新各项展示字段，核对字段缺失时的回退效果。详见[可选业务展示数据](/v2/public/integration/protocol.md#可选业务展示数据)。
 
-从同一主体查询的 `time_zone` 读取账户偏好。每次需要新值时重新查询，缺省时使用应用默认值。业务时间仍以 UTC 交换，考勤等业务日界线使用业务约定的时区。
+## [更新与清理用户展示资料](#按需读取账户时区)
+
+按次查询时，在需要新值时重读主体。需要持续维护本地副本时，为所需读取字段另行申请 `platform_profile` 流的订阅授权，按[成员共享与订阅](/v2/public/integration/protocol.md#成员共享与订阅)重读并确认变更。订阅字段为读授权的子集，使用 `display_name`、`avatar` 和 `time_zone` 分别控制展示名、头像和时区。
+
+联调时分别撤回各项字段授权，确认响应省略、订阅范围收窄及旧副本清理。测试成员修改显示名、更新或移除头像、调整时区后的显示与回退。展示字段独立更新，当前资格仍按准入规则核验。
 
 ## 成员增量消费示例
 
-先按接入协议完成成员基线。每轮读取本地已持久化的 saved。下例的存储方法在同一事务核验代次、按主体或关系替换数据并记录序号，空关系删除，水位只记序号。请求失败时不确认。
+例如需按已核验入职日预配人员时，先确认登记获准完整镜像和档案读取。由业务后端访问 `GET /v3/application/streams/personnel/status`。只需按次查询时，向同一流的 `/read` 提交下列 JSON。
 
-```js
-// post(path, body) calls /v2/application/members/ and rejects non-2xx.
-const cursor = { stream_epoch: saved.epoch }
-const page = await post("pull", cursor)
-let seq = BigInt(page.acked_seq)
-for (const e of page.events ?? []) {
-  if (BigInt(e.seq) !== seq + 1n) throw Error("gap")
-  if (BigInt(e.seq) > BigInt(saved.seq)) {
-    let value
-    switch (e.type) {
-      case "profile_changed":
-      case "profile_refresh":
-        value = await readSubject(e.sub, { "X-Member-Epoch": saved.epoch })
-        break
-      case "membership_changed":
-        value = (await post("history", { ...cursor, membership_id: e.membership_id })).memberships?.[0] ?? null
-        break
-      case "watermark": break
-      default: throw Error("unknown event")
-    }
-    await store.replaceAndCheckpoint(saved.epoch, e, value)
-  }
-  seq++
-}
-if (seq > BigInt(page.acked_seq)) await post("ack", { ...cursor, ack_seq: String(seq) })
+```json
+{"person_id":"00000000-0000-4000-8000-000000000001"}
 ```
+
+检查 `personnel.fields.employment_start` 是否为 `{"state":"verified","value":"2025-03-01"}`。缺值时交由人事核验。需持续同步时另外申请订阅，按[成员共享与订阅](/v2/public/integration/protocol.md#成员共享与订阅)建立基线。以下为同步重读的示例，代次及授权版本均取自本流。
+
+```json
+{"person_id":"00000000-0000-4000-8000-000000000001","epoch":"00000000-0000-4000-8000-000000000002","authorization_version":"00000000-0000-4000-8000-000000000003"}
+```
+
+用独立业务库验证撤权、重建、重复确认和超窗中断。目录与档案均追平且对应关系一致后再执行业务确认。平台资料和归属历史各自建流，消费失败时只暂停依赖该数据的操作。

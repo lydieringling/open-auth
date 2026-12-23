@@ -1,6 +1,6 @@
-# OpenAuth 业务应用接入协议 v2
+# OpenAuth 业务应用接入协议 v2 / v3
 
-应用 API 位于 `/v2/application`，公开文档位于 `/v2/public/integration`。OIDC 端点通过部署的 issuer 发现。旧应用 API、旧公开文档及使用路径参数的续期请求返回 404。
+会话与准入位于 `/v2/application`，主体、目录与资料流位于 `/v3/application`，公开文档位于 `/v2/public/integration`。OIDC 端点通过部署的 issuer 发现。旧应用 API、旧公开文档及使用路径参数的续期请求返回 404。
 
 ## 客户端和身份
 
@@ -22,7 +22,7 @@
 | POST /v2/application/admissions | 当前应用凭证，必填 `Idempotency-Key`，JSON `access_token`、可选 `session_policy`（默认 `managed`）和 `ttl_seconds` | issuer、sub、account_kind、registration_id、session_policy、stream_epoch、admitted_seq、admission_ref、confirmed_at、expires_at |
 | POST /v2/application/admissions/renew | 当前应用凭证，JSON `admission_ref` 传未过期原引用 | 当前资格允许时的新判定、引用及截止 |
 | GET /v2/application/status | 当前应用凭证 | 登记状态、`session_policy` 和凭证期限。平台管控登记同时报告连接、实例与交付进度 |
-| GET /v2/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限、符合条件时的账号类型及获准的显示名、头像缩略图、员工编号和账户时区 |
+| GET /v3/application/subjects/{sub} | 当前应用凭证与已准入主体 | 当前资格、即时撤销界限、符合条件时的账号类型及获准的显示名、头像缩略图和账户时区 |
 | GET /v2/application/branding | 当前应用凭证 | 本登记展示名称、是否有 Logo 及 branding_version |
 | PUT /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key、图片 | 替换本登记的 Logo，返回新版本 |
 | DELETE /v2/application/branding/logo | 当前应用凭证、If-Match、Idempotency-Key | 清除本登记的 Logo |
@@ -59,18 +59,17 @@ Logo 是可选展示资源。PUT 上传 JPEG 或 PNG 二进制，限制 256 KiB�
 
 ## 可选业务展示数据
 
-业务后端使用当前登记的应用凭证查询 `GET /v2/application/subjects/{sub}`。本登记从未准入过该主体时返回 404。已准入主体的成功响应包含 `sub`、`eligibility` 和十进制字符串 `instant_cutoff`。登记处于启用状态、OIDC 客户端启用且主体当前仍有资格时，才按下表逐项返回可选字段。四项授权默认关闭，彼此独立，均无需申请组织目录权限。
+平台资料按需用于应用中的用户信息展示。业务后端使用当前登记的应用凭证查询 `GET /v3/application/subjects/{sub}`。本登记从未准入过该主体时返回 404。已准入主体的成功响应包含 `sub`、`eligibility` 和十进制字符串 `instant_cutoff`。登记处于启用状态、OIDC 客户端启用且主体当前仍有资格时，才按下表逐项返回可选字段。两种会话策略均可使用这三项独立授权，默认关闭，均无需申请组织目录权限。
 
 | 响应字段 | 登记授权 | 取值与缺省处理 |
 | --- | --- | --- |
 | `display_name` | `sync_display_name` | 当前显示名，最多 160 个字符，可变且允许重名。缺省时使用应用内名称。 |
-| `avatar_thumbnail` | `sync_avatar` | JPEG 缩略图的标准 Base64 字符串，无 data URL 前缀。最长边 56 像素，最多 4096 个编码字符，解码后不超过 3 KiB。未上传、已清除、缺少缩略图或图片存储不可用时省略。 |
-| `employee_number` | `sync_employee_number` | 本人填写的编号，字符串保留前导零。仅用于展示，不可作为已核实工号、登录名、绑定或授权依据。未填写或无权读取时省略，应用清除旧值。 |
+| `avatar_thumbnail` | `sync_avatar` | JPEG 缩略图的标准 Base64 字符串，无 data URL 前缀。最长边 56 像素，最多 4096 个编码字符，解码后不超过 3 KiB。未上传、已清除、缺少缩略图或图片存储不可用时省略，应用可使用默认头像。 |
 | `time_zone` | `sync_time_zone` | 账户保存的 IANA 时区，初始值为 `Etc/GMT-8`。缺省时使用应用默认时区。时间点仍以 UTC 的 RFC 3339 格式交换。 |
 
 未获授权或不再满足返回条件时省略对应键。以最新成功响应替换本次展示数据，缺省时清除旧值。只用 `iss + sub` 关联登录主体，展示字段不能作为身份、资格或权限依据。主体查询不能代替准入和续期。
 
-显示名沿用准入、续期与对账的字段授权。变更通知统一使用成员订阅。头像和时区只通过上述单人查询提供，变更后按需重查。令牌、准入响应、事件、对账及组织目录均不增加图片或时区。
+显示名沿用准入、续期与对账的字段授权。平台资料流支持按读取字段的子集订阅，收到失效事件后重读。流中的字段授权键分别为 `display_name`、`avatar`、`time_zone`，其中 `avatar` 读取结果为 `avatar_thumbnail`。主体查询和平台资料流负责提供图片与时区，目录镜像的可选显示名授权见[应用组织目录](#应用组织目录)。
 
 ## 事件与对账
 
@@ -89,18 +88,18 @@ HTTP 401 中只有 `APP_CREDENTIAL_INVALID` 要求对应凭证的实例立即停
 
 ## 应用组织目录
 
-登记显式配置 `mapping_mode` 为 `complete` 或 `partial`。平台管控登记的目录读取按登记单独授权，默认 `none`。自治登记的目录权限始终为 `none`。使用当前应用凭证读取 `GET /v2/application/directory/status`，核对 `mapping_mode`、`permission`、`local_accounts`、`scope_version` 和目录代次。配置发生变化时，使用新版本判断写入和重建。
+登记显式配置 `mapping_mode` 为 `complete` 或 `partial`。平台管控登记的目录读取按登记单独授权，默认 `none`。自治登记的目录权限始终为 `none`。使用当前应用凭证读取 `GET /v3/application/directory/status`，核对 `mapping_mode`、`permission`、`local_accounts`、`scope_version` 和目录代次。配置发生变化时，使用新版本判断写入和重建。
 
 | 能力 | 请求与结果 |
 | --- | --- |
-| 精确核验 | 获 `lookup` 权限后，`POST /v2/application/directory/lookup` 提交已知 `iss` 与 `sub`。返回稳定 `person_id`、主体、状态与冻结标记，获职位授权时还返回范围内的有效直属关系及标签。范围外或无记录返回 404。 |
-| 镜像快照 | 获 `mirror` 权限后，`POST /v2/application/directory/snapshots` 提交当前 `epoch`。使用返回的代次及零基页号调用 `/snapshots/page`。全部页通过校验并持久安装后调用 `/snapshots/ack`。 |
-| 镜像增量 | `POST /v2/application/directory/events/pull` 提交已确认快照的 `epoch`，返回可见的连续变更组。持久应用后把批次 `receipt` 和 `epoch` 提交给 `/events/ack`。 |
-| 映射清点确认 | `POST /v2/application/directory/mapping-review` 提交当前 `scope_version` 和 `prepared: true`，表示受影响的写入已暂停、在途事务已完成、所有在用业务人员的映射已复核并持久化结果。取消切换时须提交 `prepared: false` 后才能恢复部分模式写入。 |
+| 精确核验 | 获 `lookup` 权限后，`POST /v3/application/directory/lookup` 提交已知 `iss` 与 `sub`。返回稳定 `person_id`、主体、状态与冻结标记。范围外或无记录返回 404。 |
+| 镜像快照 | 获 `mirror` 权限后，`POST /v3/application/directory/snapshots` 提交当前 `epoch`。使用返回的代次及零基页号调用 `/snapshots/page`。全部页通过校验并持久安装后调用 `/snapshots/ack`。 |
+| 镜像增量 | `POST /v3/application/directory/events/pull` 提交已确认快照的 `epoch`，返回可见的连续变更组。持久应用后把批次 `receipt` 和 `epoch` 提交给 `/events/ack`。 |
+| 映射清点确认 | `POST /v3/application/directory/mapping-review` 提交当前 `scope_version` 和 `prepared: true`，表示受影响的写入已暂停、在途事务已完成、所有在用业务人员的映射已复核并持久化结果。取消切换时须提交 `prepared: false` 后才能恢复部分模式写入。 |
 
-快照中组织包含可见父节点，授权边界的父 ID 为 null。人员使用稳定 `person_id` 关联业务人员，使用 `iss + sub` 关联登录。镜像包含有效直属关系和获准的职责，关系附业务生效时刻 `valid_from`。获授权时，关系携带 `position`，含词条 `code`、`name`、赋值 `valid_from` 和字典 `version`。缺少 `position` 表示调用方可见的投影没有标签。变更组按组织 ID 更新，人员及其获准关系整组替换。`person: null` 清除该身份的活动镜像。历史业务记录保留所用人员键、关系和版本。快照有效期 30 分钟，每页最多 100 条。来源日志保留 7 天，增量每次最多 25 组，非空批次回执有效期 15 分钟。
+快照中组织包含可见父节点，授权边界的父 ID 为 null。人员使用稳定 `person_id` 关联业务人员，使用 `iss + sub` 关联登录。镜像包含有效直属关系和获准的职责，关系附业务生效时刻 `valid_from`。变更组按组织 ID 更新，人员及其获准关系整组替换。`person: null` 清除该身份的活动镜像。历史业务记录保留所用人员键、关系和版本。快照有效期 30 分钟，每页最多 100 条。来源日志保留 7 天，增量每次最多 25 组，非空批次回执有效期 15 分钟。
 
-获准入职日期后，镜像人员和精确核验响应包含 `hire_date`。取值为 `YYYY-MM-DD` 或 `null`，沿用平台保存的日历日期。无入职日期字段授权时响应省略该键。字段撤权触发新代次，重建时清除旧投影。涉及业务计算的记录可随 `person_id` 存档实际使用的日期和规则版本。
+镜像显示名须获 `include_display_name` 授权。字段省略时以人员键预配并清理旧展示值。目录不承载工号、入职日期和任职，应用按独立档案授权查询。
 
 有效凭证可读取暂停状态。暂停期间数据读取及确认返回 `403 ACCESS_DENIED`。收到 `401 APP_CREDENTIAL_INVALID` 的实例停止凭该值访问，持当前凭证的实例可继续使用共享进度。以有效凭证确认授权已撤销后清理活动投影和快照暂存页。
 
@@ -108,31 +107,27 @@ HTTP 401 中只有 `APP_CREDENTIAL_INVALID` 要求对应凭证的实例立即停
 
 ## 公开文档
 
-- [v2 文档目录](/v2/public/integration)
-- [v2 接入指南](/v2/public/integration/guide.md)
+- [公开接入文档目录](/v2/public/integration)
+- [v2 / v3 接入指南原文](/v2/public/integration/guide.md)
 
 ## 成员共享与订阅
 
-系统管理员通过登记生命周期的 `configure` 整体替换 `member_sharing`。省略保持，空对象撤销。所有订阅默认关闭。原显示名事件已合并至 `profile_changed`，升级前积压的显示名事件转换为安全流水位。原消费者需要显式启用资料订阅并建立基线。
+先用 `GET /v2/application/status` 核对能力版本。使用登记 Bearer 凭证访问 `/v3/application/streams/{stream}`。目录、主体读取也使用 v3。旧 v2 目录、主体和 members 路由退役。登录、准入、安全事件和对账保持各自版本。下面每个流的授权、代次和确认进度均独立。
 
-- 两类登记均可启用 `profile_events`，须至少授予一项展示字段。最后一项授权收回时同步关闭。只覆盖本登记曾准入且当前有资格的主体。自主登记继续使用 partial + none，无需心跳、续期或安全事件对账。
-- 仅平台管控登记可用 `history_org_ids`（1–64 个确切组织，不扩展下级）和 `history_from` 单独授权历史读取，可设 `history_until`。时间使用带时区的 RFC 3339，含起点不含终点。可额外启用 `history_events`。历史包含已离开成员，不要求曾准入，不改变活动目录或登录资格。
-- 应用后端使用当前登记 Bearer 凭证向 `/v2/application/members/` 下列路径发 POST JSON。每登记使用一个逻辑消费者，资料和历史共用成员进度，安全事件、活动目录各自确认。数量 `limit` 默认 50，最多 100，缺失的列表视为空数组。
+| stream | 授权与对象 | 分页与重读 |
+| --- | --- | --- |
+| `platform_profile` | 曾准入且仍有资格的主体，允许 `display_name`、`avatar`、`time_zone`。应用自主登记也可申请 | `subjects`，传 `sub` 读 `profile` |
+| `membership_history` | 平台管控登记的 `membership`，按 `history_org_ids` 精确组织或 `history_org_root_ids` 动态分支与历史窗口求交 | `memberships`，传 `membership_id` 重读，空列表清除 |
+| `personnel` | 平台管控、完整映射、就绪镜像，指定用途、有效期及档案确认。按同一直属关系求交目录根与已授权的当前组织或历史组织，允许精确列表或动态分支 | `people`，传 `person_id` 读 `personnel`，可限定 `membership_id`、过去的 `as_of` 或已结束的 `window`，时点与窗口互斥 |
 
-| 路径 | 输入和处理 |
-| --- | --- |
-| `start` | 发送 `{}`，废止原代次和待确认记录。保存新 `stream_epoch` 和授权配置，从 0 开始暂存空副本。仅首次或重建调用。 |
-| `subjects` | 携带代次，逐个对 `subjects` 中的 sub 调用单人查询。 |
-| `history` | 返回 `memberships`，每行含稳定的 `person_id`、`org_id`、`membership_id`、裁剪后的 `valid_from`、可选 `valid_until` 和修订 `version`。可按 `membership_id` 重读。独立查询可省略代次。 |
-| `pull` | 携带代次，返回从 `acked_seq` 下一条开始的连续 `events` 和 `committed_seq`。空闲时建议每 2–5 秒轮询，积压时连续拉取。 |
-| `ack` | 携带代次与已持久化的连续最高 `ack_seq`，十进制字符串。允许重复确认，超过已投递位置会被拒绝。 |
+档案当前范围使用 `org_ids` 或 `org_root_ids`，历史范围使用 `history_org_ids` 或 `history_org_root_ids`。动态分支覆盖今后新增下级，范围变化可更新流授权版本并作废旧代次。消费端以状态和投影为准，按新的授权版本重建。
 
-成员消费进程访问 `GET /v2/application/status` 时携带 `X-Member-Sync: 1`。这类探测、`/members/*` 和携带成员代次的单人重读按登记共用独立的 10 秒 240 次额度。普通状态查询、准入和普通单人查询使用原应用额度。收到 429 时保留进度并退避重试。
+1. `GET /status` 核对 `protocol=v3`、`registration_id`、`stream`、`ready`、`policy`、`authorization_version`、`epoch` 和 `recovery_generation`。档案还要核对 `directory_version`、`time_zone` 和 `gap`。按次 `POST /read` 只给对象键及可选范围，使用 `read` 字段集，不能用它填充订阅副本。
+2. 启用 `subscribe` 后才可同步，订阅字段须为读取字段的子集。首次或重建时 `POST /start` 传状态中的授权版本和原代次，附 `Idempotency-Key`。丢失响应重试同键同参数。返回新代次。后续 POST 均带 `epoch` 和 `authorization_version`，同步 `read` 仅返回订阅字段。
+3. `/page` 返回上表所列数据，用 `next` 作为下页 `after`，缺省时结束。`limit` 默认 50，最大 100。档案页 `coverage` 按人员键列出获准历史区间。档案 `/read` 的 `history` 同样用 `limit` 与 `after` 分页，按时点查询不分页。续页要保持原参数，15 分钟内读完。投影变更返回 409，丢弃旧页重新读。逐键重读，确认各页 `version` 相同后整体替换。仅指定部分范围时只替换所查范围。历史按带偏移的 RFC 3339 时间 `from`（含）和 `until`（不含）裁剪，按上海业务日处理档案纯日期。
+4. `/pull` 从 `acked_seq` 后连续交付 `events`。按 `seq` 去重并检查连续性，凭对象键重读或执行移除。`ranges` 提示需复核的历史区间，包含更正前后各自可见部分并保留空档。读齐人员键、投影版本、授权字段及完整分页后，先事务提交副本和本地水位，再 `/ack` 提交十进制字符串 `ack_seq`，不得超过 `delivered_seq`。残缺响应保留待处理状态。空批次也核对 `committed_seq`。基线追平且授权仍有效时才开放读取。
+5. 401 停用该凭证。按次读或同步时确认流已失权，均应清除副本及暂存。代次、授权或恢复代数变化、断号、达到一万条积压、超过七天窗口、`RECONCILE_REQUIRED` 均停用并重建。到期任务未追平时 `gap=true`，等待后重试。429、503 或断线退避重试，保留已有头像和失败批次的原确认水位。独立处理其他流和安全撤销。
 
-订阅期间所有单人重读均携带请求头 `X-Member-Epoch: <stream_epoch>`。平台校验资料订阅代次。已授权的头像存在但缩略图暂不可读时返回 503，保留原副本并重试，不能确认。普通展示请求省略此头时仍允许降级显示。
+所有流的成功同步响应均须显式提供已确认、已投递和已提交三个水位及 `ready`、`gap`、代次与版本。缺项或 null 时停止读取、确认及刷新。登记关闭后，运维使用独立管理会话核对登记 ID 与终态 `closed`，按登记和流清理副本并记录结果。应用凭证轮换或网络中断期间停止使用副本，等待核对。
 
-两种基线查询均将 `next` 原样作为下页 `after`，直至省略。分页是实时读取，基线开始后的并发变更进入同一代次，读完各页后追到至少首次拉取时的提交位置再启用副本。用登记、代次和序号去重。断线保留代次，先重试已落库的确认。未确认事件最多重放 7 天，最多积压 10000 条。遇到 409（STALE_EPOCH 或 RECONCILE_REQUIRED）清理副本并重建。登记暂停、主体资格收回、共享范围改变或恢复代次变化均可导致重建。401/403 停止消费、停用旧副本，撤权时清除数据，恢复后重新建基线。429 退避重试。
-
-- `profile_changed` 仅含 `sub` 与授权的 `changed_fields`（display_name、employee_number、avatar、time_zone）。`profile_refresh` 用于首次准入或资格恢复。两者都调用 `GET /v2/application/subjects/{sub}` 替换最新投影，头像对应 avatar_thumbnail，缺失字段删除。
-- `membership_changed` 按关系重读并替换，空结果删除。事件中的 org_id、membership_id、from 和可选 until 标出授权内修订前后影响区间。调动只通知获准的一侧或两侧。
-- `watermark` 只推进进度。未知类型、断号或写入失败时停止确认。
+档案可授权 `staff_number`、`personnel_type`、`employment_start`、`employment_until`、`employment_status`、`position`、`contract_period`、`probation_period`。工号按字符串保存。历史状态同时要求阶段起止权限。`fields` 和 `history[].fields` 只出现已授权字段。`state=verified` 时取 `value`，`unknown` 为未知，`unverified` 为待核验，`open` 为开放阶段。`none` 依字段表示已核验无职位或明确无试用期，无固定期限用 `kind=indefinite`。`version` 仅用于比较可见投影。登录和业务资格各按独立规则判断。应用只获准读取投影字段。

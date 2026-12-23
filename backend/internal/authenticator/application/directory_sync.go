@@ -46,7 +46,7 @@ func (p *Service) DirectoryLookup(ctx context.Context, raw string, who appdirect
 		return appdirectory.PersonStatus{}, engine.ErrInput
 	}
 	return directoryCall(ctx, p, raw, "directory_lookup", "lookup", sql.LevelRepeatableRead, func(tx *sql.Tx, d directoryState) (appdirectory.PersonStatus, error) {
-		out, err := directory.Lookup(ctx, tx, d.roots, d.positions, d.hireDate, who)
+		out, err := directory.Lookup(ctx, tx, d.roots, who)
 		return out, operation.DomainError(err)
 	})
 }
@@ -79,7 +79,7 @@ func (p *Service) StartDirectorySnapshot(ctx context.Context, raw string, in Dir
 			VALUES (?,?,?,?,0,?)`, d.Registration[:], out.Epoch[:], d.Epoch[:], watermark, out.Expires); err != nil {
 			return out, err
 		}
-		if err := directory.Snapshot(ctx, tx, d.roots, d.duties, d.positions, d.hireDate, func(items []directory.SnapshotItem) error {
+		if err := directory.Snapshot(ctx, tx, d.roots, d.duties, d.display, func(items []directory.SnapshotItem) error {
 			data, err := json.Marshal(items)
 			if err != nil {
 				return err
@@ -195,7 +195,7 @@ func (p *Service) PullDirectory(ctx context.Context, raw string, in DirectoryEpo
 			if err := json.Unmarshal(data, &facts); err != nil {
 				return out, err
 			}
-			event.Changes = facts.Project(d.roots, d.duties, d.positions, d.hireDate)
+			event.Changes = facts.Project(d.roots, d.duties, d.display)
 			if len(event.Organizations) == 0 && len(event.People) == 0 {
 				continue
 			}

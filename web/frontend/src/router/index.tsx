@@ -23,10 +23,12 @@ import SignOut from '../views/auth/SignOut';
 import NotFound from '../views/public/NotFound';
 import { UnreadMessagesProvider } from '../hooks/useUnreadMessages';
 import { useWorkbenchSummary } from '../hooks/useWorkbenchSummary';
+import { canViewPersonnel, hasPersonnelRole, PersonnelWorkspaceContext, usePersonnelWorkspaceResource } from '../hooks/usePersonnelWorkspace';
 import { UnsavedChangesProvider } from '../hooks/useUnsavedChanges';
 import { PlatformSession, useDashboardIdentity, useSession, useSessionState } from './session';
 import { OrganizationWorkspace, SystemWorkspace } from './workspaces';
 import { loginDestination } from './loginDestination';
+import { personnelSubRoutes } from './personnelRoutes';
 
 const Overview = lazy(() => import('../views/public/Overview'));
 const Manual = lazy(() => import('../views/public/Manual'));
@@ -38,6 +40,7 @@ const Recovery = lazy(() => import('../views/auth/Credentials').then(({ Recovery
 const RedeemCredential = lazy(() => import('../views/auth/Credentials').then(({ RedeemCredential }) => ({ default: RedeemCredential })));
 const Register = lazy(() => import('../views/auth/Register'));
 const Account = lazy(() => import('../views/management/Account'));
+const Personnel = lazy(() => import('../views/management/Personnel'));
 const OrganizationBrowser = lazy(() => import('../views/management/OrganizationBrowser'));
 const PersonalApplications = lazy(() => import('../views/management/PersonalApplications'));
 const Approvals = lazy(() => import('../views/management/Approvals'));
@@ -70,6 +73,9 @@ function Dashboard() {
   const unreadRestricted = frame?.me.kind === 'cross_base';
   const organizationSummary = useWorkbenchSummary(frame?.actingOrgId ? 'organization' : null, frame?.actingOrgId);
   const systemSummary = useWorkbenchSummary(frame?.me.system_admin ? 'system' : null);
+  const personnel = usePersonnelWorkspaceResource(frame?.me, pathname);
+  const personnelRole = hasPersonnelRole(personnel.navigationData);
+  const reviewSummary = useWorkbenchSummary(personnelRole && personnel.navigationData?.grants?.some((grant) => grant.role === 'lead' || grant.role === 'reviewer') ? 'personal' : null);
   const online = useSyncExternalStore(subscribeConnectivity, () => navigator.onLine);
   if (!publicPage && !session && state.status !== 'checking') return <RequireSession />;
   if (restricted && !publicPage && pathname !== '/account' && pathname !== '/account/applications' && pathname !== '/account/audit') {
@@ -79,7 +85,8 @@ function Dashboard() {
   const acting = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
   const authorized = session?.me.duties.some((duty) => duty.organization_id === acting);
   const navigation = dashboardNavigation(frame?.me, frame?.actingOrgId, state.status === 'anonymous',
-    organizationSummary.data?.counts.approvals_actionable, systemSummary.data?.counts.approvals_actionable);
+    organizationSummary.data?.counts.approvals_actionable, systemSummary.data?.counts.approvals_actionable,
+    personnelRole, reviewSummary.data?.counts.personnel_actionable);
   const scope = authorized ? 'organization' : session?.me.system_admin && matchPath('/system/*', pathname) ? 'system' : undefined;
   const signIn = t('actions.signIn');
   const signInAvailable = state.status === 'anonymous' || state.status === 'unavailable';
@@ -103,7 +110,9 @@ function Dashboard() {
       </DashboardLayout>
   );
   return <DashboardTheme>
-    <UnreadMessagesProvider key={unreadScope} restricted={unreadRestricted} enabled={Boolean(unreadScope)}>{layout}</UnreadMessagesProvider>
+    <PersonnelWorkspaceContext.Provider value={personnel}>
+      <UnreadMessagesProvider key={unreadScope} restricted={unreadRestricted} enabled={Boolean(unreadScope)}>{layout}</UnreadMessagesProvider>
+    </PersonnelWorkspaceContext.Provider>
   </DashboardTheme>;
 }
 
@@ -129,8 +138,23 @@ function AccountPage() {
       {t('scope.invalidAccountLink')}
     </Alert>
   </PageContainer>;
-  if (restricted && params.get('view') === 'security') return <Navigate to="/account/applications?notice=restricted" replace />;
+  if (restricted && ['security', 'personnel'].includes(params.get('view') ?? '')) return <Navigate to="/account/applications?notice=restricted" replace />;
+  if (params.get('view') === 'personnel' && !canViewPersonnel(me)) return <PersonnelUnavailable />;
   return <Account />;
+}
+
+function PersonnelUnavailable() {
+  const { t } = useTranslation('navigation');
+  return <PageContainer title={t('pages.personnel')} back={{ to: '/account' }}>
+    <Alert severity="warning" action={<Button color="inherit" component={Link} to="/account">{t('pages.account')}</Button>}>
+      {t('scope.personnelUnavailable')}
+    </Alert>
+  </PageContainer>;
+}
+
+function PersonnelRoute() {
+  const { me } = useSession();
+  return canViewPersonnel(me) ? <Personnel /> : <PersonnelUnavailable />;
 }
 
 function RequireSession() {
@@ -140,7 +164,11 @@ function RequireSession() {
   if (state.status === 'authenticated') return <Outlet key={state.session.me.navigation_scope} />;
   if (state.status === 'checking') return <PageSkeleton label={t('session.verifying')} />;
   if (state.status === 'unavailable') {
-    return <AuthLayout title={t('session.unavailable')}><Failure error={state.error} retry={state.retry} /></AuthLayout>;
+    return <AuthLayout title={t('session.unavailable')}>
+      <Failure error={state.error} />
+      <Button variant="contained" fullWidth onClick={state.retry}>{t('common:actions.retry')}</Button>
+      <Button component={Link} to="/" variant="outlined" fullWidth>{t('common:actions.backToOverview')}</Button>
+    </AuthLayout>;
   }
 
   const credentials = pathname.startsWith('/credentials/');
@@ -171,9 +199,10 @@ function PrivateCredential({ email }: { email?: boolean }) {
 
 function RouteFailure() {
   const { t } = useTranslation('common');
-  return <AuthLayout title={t('feedback.pageFailed')}>
-    <Button onClick={() => location.reload()}>{t('actions.refresh')}</Button>
-    <Button href="/">{t('actions.backToOverview')}</Button>
+  return <AuthLayout title={t('feedback.pageFailedTitle')} showAccountMenu={false}>
+    <Alert severity="error">{t('feedback.pageFailed')}</Alert>
+    <Button variant="contained" onClick={() => location.reload()}>{t('actions.retry')}</Button>
+    <Button variant="outlined" href="/">{t('actions.backToOverview')}</Button>
   </AuthLayout>;
 }
 
@@ -192,6 +221,12 @@ const router = login || logout || notFound ? undefined : createBrowserRouter(cre
               <Route path="account/organizations/:orgId?/members?" element={<OrganizationBrowser />} />
               <Route path="account/applications" element={<PersonalApplications />} />
               <Route path="orgs" element={<OrganizationPicker />} />
+              <Route path="orgs/personnel" element={<PersonnelRoute />}>
+                <Route index element={<></>} />
+                {/* Keep the workspace mounted, but rank its exact pages before organization detail routes. */}
+                {personnelSubRoutes.map(path => <Route key={path} path={path} element={<></>} />)}
+                <Route path="*" element={<></>} />
+              </Route>
               <Route path="orgs/:actingOrgId" element={<OrganizationWorkspace />}>
                 <Route index element={<Organizations />} />
                 <Route path="children/:childOrgId" element={<Organizations />} />

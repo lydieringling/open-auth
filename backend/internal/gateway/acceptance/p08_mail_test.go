@@ -349,12 +349,13 @@ func TestP08FormalMail(t *testing.T) {
 	if err := db.QueryRow("SELECT subject_id FROM approval_request WHERE id=?", registration.ID[:]).Scan(&registeredID); err != nil {
 		t.Fatal(err)
 	}
-	if count(t, db, "SELECT COUNT(*) FROM account WHERE id=? AND state='pending' AND hire_date=DATE(TIMESTAMPADD(HOUR,8,created_at))", registeredID[:]) != 1 {
-		t.Fatal("registered pending member was missing the default hire date")
+	if count(t, db, "SELECT COUNT(*) FROM account WHERE id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM personnel_root WHERE person_id=account.id)", registeredID[:]) != 1 {
+		t.Fatal("registered pending member was unexpectedly assigned a personnel record")
 	}
 	activation := mailpit.code(t, address("register"), registerMail)
+	hr := issueHRFixture(t, f, true)
 	const revisedDate = "2019-04-15"
-	p08HireDate(t, f, f.admin, uuid.Nil, registeredID, revisedDate, p08Member(t, f, f.admin, uuid.Nil, registeredID).Version, "", 200)
+	hr.employment(t, f, registeredID, revisedDate)
 	newPassword := testSecret(24)
 	credentials := map[string]string{"action_code": activation, "new_password": newPassword}
 	requestJSON(t, public, s.origin, "POST", "/v1/credentials/actions/redeem", "", credentials, nil, 200)
@@ -364,7 +365,7 @@ func TestP08FormalMail(t *testing.T) {
 	requestJSON(t, public, s.origin, "GET", "/v1/profile", "", nil, &view, 200)
 	var log platform.Page[platform.MemberAuditEntry]
 	requestJSON(t, public, s.origin, "GET", personalAudit+"?category=approval", "", nil, &log, 200)
-	if view.HireDate == nil || *view.HireDate != revisedDate || len(log.Data) != 2 {
+	if p11SelfDate(t, f, public) != revisedDate || len(log.Data) != 2 {
 		t.Fatal("original emailed activation did not preserve the edited date and linked registration history")
 	}
 	stop()

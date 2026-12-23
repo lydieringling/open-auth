@@ -54,7 +54,6 @@ func (g routes) registerOrganizationSource(register registerRoute) {
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("POST "+api+"/management/organizations/{id}/positions", writePlatformID(g, p.SavePosition))
-	register("POST "+api+"/management/memberships/{id}/position", writePlatformID(g, p.SetMemberPosition))
 	register("POST "+api+"/management/memberships/history", writePlatform(g, p.CorrectMembership))
 	register("GET "+api+"/management/accounts/{id}/membership-history", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		q := r.URL.Query()

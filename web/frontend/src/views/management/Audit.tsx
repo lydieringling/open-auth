@@ -124,7 +124,8 @@ function ManagementAudit({ listPath, title }: { listPath: string; title: string 
 
   function download() {
     if (!canExport) return;
-    const range = (from || new Date(end - 30 * day).toISOString()).slice(0, 10) + '_' + new Date(end).toISOString().slice(0, 10);
+    const range = localTimeFor(from ? new Date(from) : new Date(end - 30 * day), zone).value.slice(0, 10) +
+      '_' + localTimeFor(new Date(end), zone).value.slice(0, 10);
     void csv.download((cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }),
       `openauth-audit-${organization || 'system'}-${range}.csv`);
   }

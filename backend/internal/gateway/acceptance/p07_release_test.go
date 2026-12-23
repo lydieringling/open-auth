@@ -162,6 +162,8 @@ func TestP07Baseline10UpgradeRollback(t *testing.T) {
 	applyMigration(t, db, autonomousSessionMigration)
 	applyMigration(t, db, profileMigration)
 	applyMigration(t, db, sharingMigration)
+	applyMigration(t, db, "027_personnel.sql")
+	applyMigration(t, db, "028_personnel_review.sql")
 	installP07BusinessSQL(t, business, filepath.Join("..", "..", "..", "appdirectory", "upgrade-p08.sql"))
 	installP07BusinessSQL(t, mirrorBusiness, filepath.Join("..", "..", "..", "appdirectory", "upgrade-p08.sql"))
 	if me := p06Me(t, s, f.user); me.ID != f.owner.ID || me.TimeZone != "Etc/GMT-8" {

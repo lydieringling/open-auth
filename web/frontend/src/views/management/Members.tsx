@@ -43,7 +43,6 @@ const actions = {
   assign: { label: 'organizations.dialog.assign', icon: <GroupOutlined /> },
   status: { label: 'organizations.dialog.status', icon: <EditOutlined /> },
   renameAccount: { label: 'organizations.account.rename', icon: <EditOutlined /> },
-  hireDate: { label: 'hireDate.edit', icon: <EditOutlined /> },
   activate: { label: 'organizations.dialog.activate', icon: <KeyOutlined /> },
   reset: { label: 'organizations.dialog.reset', icon: <KeyOutlined /> },
   change: { label: 'organizations.dialog.change', icon: <EditOutlined /> },
@@ -79,16 +78,13 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
   const [state, setState] = useState('');
   const [frozen, setFrozen] = useState('');
   const [kind, setKind] = useState('');
-  const [hireFrom, setHireFrom] = useState('');
-  const [hireTo, setHireTo] = useState('');
-  const invalidDateRange = Boolean(hireFrom && hireTo && hireFrom > hireTo);
-  const filters = { q: name.value, state, frozen, kind, hire_from: hireFrom, hire_to: hireTo };
+  const filters = { q: name.value, state, frozen, kind };
   const csv = useCSVDownload();
   const accountKind = useAccountKind();
   const label = useDomainLabel();
   const title = t(global ? 'navigation:pages.accounts' : 'navigation:pages.members');
   const organization = useResource<OrganizationDetail>(global ? null : scoped('organizations/' + org, workspace.actingOrgId));
-  const accounts = useCursorPage<Member>(accountId || mode || invalidDateRange ? null : scoped('accounts', org, filters));
+  const accounts = useCursorPage<Member>(accountId || mode ? null : scoped('accounts', org, filters));
   const detail = useResource<MemberDetail>(accountId ? scoped('accounts/' + accountId, org) : null);
   const membership = detail.data?.membership_id;
   const children = useCursorPage<OrganizationCandidate>(workspace.kind === 'organization' && membership && membership !== EMPTY_ID
@@ -117,7 +113,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     const available: Action[] = [];
     if (row && row.id !== me.id) {
       if (row.can_manage) {
-        available.push('hireDate');
         if (row.kind === 'cross_base') available.push('renameAccount', 'alias');
         if (row.state === 'pending') {
           available.push('activate');
@@ -156,7 +151,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
               ...(global && member.kind === 'cross_base' ? [{ label: t('common:fields.loginAlias'), value: member.login_alias || '—' }] : []),
               { label: t('organizations.account.kind'), value: accountKind(member) },
               { label: t('organizationSource.rosterStatus'), value: t(member.in_roster ? 'organizationSource.inRoster' : 'organizationSource.outsideRoster') },
-              { label: t('hireDate.label'), value: member.hire_date ?? t('hireDate.empty') },
               { label: t('fields.state'), value: <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.5 }}>
                 <StatusChip state={member.state} />{member.frozen && <StatusChip state="frozen" />}
               </Stack> },
@@ -180,14 +174,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
               ? <Resource query={children} loadingShape="fields">{() => <RecordMissing />}</Resource> : <RecordMissing />)}
             {edit && <Box key={member.id + edit.id + member.version} sx={{ maxWidth: '40rem' }}>
               {edit.id === 'renameAccount' && <EditAccountName member={member} {...callbacks} />}
-              {edit.id === 'hireDate' && <MutationForm endpoint={'/management/accounts/' + member.id + '/hire-date'} action={t('hireDate.save')}
-                lookupReceipt {...callbacks} fields={(data) => ({ acting_org_id: org, expected_version: member.version,
-                  hire_date: text(data, 'hire_date') || null, reason: text(data, 'reason') })}>
-                <Field name="hire_date" type="date" label={t('hireDate.label')} defaultValue={member.hire_date ?? ''}
-                  required={!member.hire_date_exempt} helperText={member.hire_date_exempt ? t('hireDate.exempt') : undefined}
-                  slotProps={{ htmlInput: { min: '1000-01-01', max: '9999-12-31' } }} />
-                <NoteField />
-              </MutationForm>}
               {edit.id === 'alias' && <LoginAliasForm endpoint={'/management/accounts/' + member.id + '/login-alias'}
                 alias={member.login_alias ?? ''} version={member.version} managed {...callbacks} />}
               {edit.id === 'removeMember' && <ChangeMember org={org} member={member} {...callbacks} />}
@@ -234,9 +220,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
           onChange={(event) => setKind(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
           {option('', t('filters.all'))}{option('standard', t('organizations.account.standard'))}{option('cross_base', t('organizations.account.crossBase'))}
         </Field>}
-        <Field label={t('hireDate.from')} name="hire_from" type="date" value={hireFrom} onChange={(event) => setHireFrom(event.target.value)} />
-        <Field label={t('hireDate.to')} name="hire_to" type="date" value={hireTo} onChange={(event) => setHireTo(event.target.value)}
-          error={invalidDateRange} helperText={invalidDateRange ? t('hireDate.rangeError') : ' '} />
       </Box>
       {csv.error !== undefined && <Failure error={csv.error} />}
       <RecordsGrid rows={accounts.data?.data ?? empty} loading={accounts.loading} error={accounts.error} onRefresh={accounts.reload}
@@ -249,11 +232,8 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
             </Stack>
           ) },
           { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
-          { field: 'hire_date', headerName: t('hireDate.label'), minWidth: 116, valueFormatter: (value) => value ?? t('hireDate.empty') },
           { field: 'in_roster', headerName: t('organizationSource.rosterStatus'), minWidth: 100,
             valueFormatter: (value: boolean) => t(value ? 'organizationSource.inRoster' : 'organizationSource.outsideRoster') },
-          ...(!global ? [{ field: 'position_name', headerName: t('organizationSource.position'), minWidth: 125,
-            valueFormatter: (value: string) => value || t('organizationSource.unassigned') }] : []),
           { field: 'login_alias', headerName: t('common:fields.loginAlias'), minWidth: 130, valueFormatter: (value) => value || '—' },
           { field: 'phone', headerName: t('common:fields.phone'), minWidth: 140, valueFormatter: (value) => value || '—' },
           { field: 'email', headerName: t('common:fields.verifiedEmail'), minWidth: 185, valueFormatter: (value) => value || '—' },
@@ -262,7 +242,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
           { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },
         ]}
         actions={<>
-          <Button variant="outlined" disabled={csv.busy || name.pending || invalidDateRange || Boolean(accounts.error)} onClick={() => void csv.download(
+          <Button variant="outlined" disabled={csv.busy || name.pending || Boolean(accounts.error)} onClick={() => void csv.download(
             (cursor) => scoped('accounts/export', org, { ...filters, cursor }), 'openauth-members.csv',
           )}>{t(csv.busy ? 'audit.exporting' : 'audit.export')}</Button>
           {!global && organization.data?.state === 'active' && <Button variant="outlined" component={Link} to={recordPath(path, { action: 'add' })}>{t('organizations.actions.addMember')}</Button>}

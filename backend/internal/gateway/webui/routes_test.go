@@ -48,7 +48,18 @@ func TestConsoleRouteInventory(t *testing.T) {
 	for _, path := range []string{
 		"/account/requests?action=create", "/account/messages/" + id,
 		"/account/audit?record=" + id,
-		"/account?view=profile", "/account?view=security", "/account?section=messages&unread=true",
+		"/account?view=profile", "/account?view=personnel", "/orgs/personnel", "/account/messages?kind=personnel", "/account?view=security", "/account?section=messages&unread=true",
+		"/orgs/personnel?role=" + id + "&version=1&tab=tasks",
+		"/orgs/personnel?role=" + id + "&version=1&tab=audit",
+		"/orgs/personnel/people/" + id + "?role=" + id + "&version=2&as_of=2026-12-23T04%3A30%3A00.000Z",
+		"/orgs/personnel/people/" + id + "/history?role=" + id + "&revision=18446744073709551615",
+		"/orgs/personnel/people/" + id + "/position?role=" + id,
+		"/orgs/personnel/requests/" + id + "/withdraw?role=" + id + "&version=2",
+		"/orgs/personnel/tasks/" + id + "/review?role=" + id,
+		"/orgs/personnel/grants/issue?role=" + id,
+		"/orgs/personnel/grants/current?role=" + id,
+		"/orgs/personnel/grants/" + id + "/revoke?role=" + id + "&version=3",
+		"/orgs/personnel/confirmation?role=" + id + "&version=1",
 		"/account/messages?kind=member_change&unread=true",
 		"/account?section=messages", "/account?section=messages&message=" + id, "/account?section=audit&record=" + id,
 		"/system/organizations?node=" + id, "/system/registrations?action=create",
@@ -75,7 +86,13 @@ func TestConsoleRouteInventory(t *testing.T) {
 		"/account/", "/system/accounts/missing", "/orgs/" + id + "/missing",
 		"/account/requests/" + id + "?code=redacted", "/account?return=%2Fsystem",
 		"/account?section=management", "/account?section=messages&message=missing",
-		"/account?view=other", "/account?view=profile&section=audit", "/account?view=profile&view=profile",
+		"/account?view=other", "/account?view=profile&section=audit", "/account?view=profile&view=profile", "/orgs/personnel?person=foreign",
+		"/orgs/personnel?role=foreign", "/orgs/personnel?version=1", "/orgs/personnel?role=00000000-0000-0000-0000-000000000000",
+		"/orgs/personnel?role=" + id + "&version=0", "/orgs/personnel?role=" + id + "&tab=other",
+		"/orgs/personnel/people/not-an-id", "/orgs/personnel/people/" + id + "/history?revision=18446744073709551616",
+		"/orgs/personnel/people/" + id + "?as_of=2026-02-30T00%3A00%3A00.000Z",
+		"/orgs/personnel/people/" + id + "/change?as_of=2026-12-23T00%3A00%3A00.000Z",
+		"/orgs/personnel/requests/" + id + "/review", "/orgs/personnel/tasks/" + id + "/withdraw",
 		"/account?unread=true", "/account/messages?kind=other",
 		"/account?section=messages&message=" + id + "&message=" + id,
 		"/account/audit?record=bad", "/account/audit?tab=management",
@@ -89,11 +106,13 @@ func TestConsoleRouteInventory(t *testing.T) {
 		}
 	}
 	if !CrossBaseReturnPath("/account/audit?record="+id) || !CrossBaseReturnPath("/account?section=messages&message="+id) ||
-		!CrossBaseReturnPath("/account?view=profile") || CrossBaseReturnPath("/account?view=security") ||
-		CrossBaseReturnPath("/system/audit?tab=personal") {
+		!CrossBaseReturnPath("/account?view=profile") || CrossBaseReturnPath("/account?view=security") || CrossBaseReturnPath("/account?view=personnel") ||
+		CrossBaseReturnPath("/system/audit?tab=personal") || CrossBaseReturnPath("/orgs/personnel") ||
+		CrossBaseReturnPath("/orgs/personnel/people/"+id+"/position?role="+id) {
 		t.Fatal("unexpected return target for a restricted session")
 	}
-	for _, path := range []string{"/orgs/" + id + "/missing", "/orgs/not-an-id", "/v1/management/example", "/assets/missing.js"} {
+	for _, path := range []string{"/orgs/" + id + "/missing", "/orgs/not-an-id", "/orgs/personnel/people/not-an-id",
+		"/orgs/personnel/tasks/" + id + "/withdraw", "/v1/management/example", "/assets/missing.js"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != http.StatusNotFound {

@@ -20,15 +20,17 @@ import DateTimeField from '../../components/forms/DateTimeField';
 import Field from '../../components/forms/Field';
 import { option } from '../../components/forms/managementFields';
 import { useCursorPage } from '../../hooks/useCursorPage';
+import { canViewPersonnel, personalPersonnelPath } from '../../hooks/usePersonnelWorkspace';
 import { useResource } from '../../hooks/useResource';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useActivityActionLabel } from '../../i18n/useMessageLabel';
 import { useSession } from '../../router/session';
 import { resolveLocalTime, type LocalTime } from '../../time/calendar';
 import { useAccountTime } from '../../time/useAccountTime';
+import { usePersonnelLabel } from './personnel/model';
 
 const endpoint = '/profile/audit';
-const categories = ['identity', 'credential', 'organization', 'permission', 'approval', 'status'] as const;
+const categories = ['identity', 'credential', 'organization', 'permission', 'approval', 'status', 'personnel'] as const;
 
 export default function MemberAudit({ id, listPath }: { id?: string; listPath: string }) {
   return <>
@@ -109,6 +111,9 @@ function Detail({ id }: { id: string }) {
 export function MemberChanges({ changes }: { changes: MemberChange[] }) {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
+  const personnelLabel = usePersonnelLabel();
+  const { format } = useAccountTime();
+  const { me } = useSession();
   const actionLabel = useActivityActionLabel();
   const resultLabel = useMemberResultLabel();
   return <Stack spacing={2}>
@@ -120,6 +125,12 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
       <RecordFields fields={[
         ...(change.registration_id ? [{ label: t('personalAudit.registration'), value: change.registration_id }] : []),
         { label: t('fields.state'), value: resultLabel(change.result) },
+        ...(change.fields?.length ? [{ label: t('personalAudit.personnelFields'), value: change.fields.map(personnelLabel).join(' · ') }] : []),
+        ...(change.effective_at ? [{
+          label: t(['personnel_result', 'personnel_result_vacancy'].includes(change.action) && !change.applied_at ? 'personalAudit.plannedAt' : 'personalAudit.effectiveAt'),
+          value: format(change.effective_at),
+        }] : []),
+        ...(change.applied_at ? [{ label: t('personalAudit.appliedAt'), value: format(change.applied_at) }] : []),
         ...(change.decision ? [{ label: t('approvals.columns.outcome'), value: [change.side ?? '', change.decision].filter(Boolean).map(label).join(' · ') }] : []),
         ...(change.before !== undefined || change.after !== undefined ? [
           { label: t('personalAudit.before'), value: activityValue(change, change.before) },
@@ -127,6 +138,8 @@ export function MemberChanges({ changes }: { changes: MemberChange[] }) {
         ] : []),
       ]} />
     </Box>)}
+    {canViewPersonnel(me) && changes.some(change => ['personnel_effective', 'personnel_position'].includes(change.action)) &&
+      <Button component={Link} to={personalPersonnelPath} sx={{ alignSelf: 'flex-start' }}>{t('account.viewPersonnel')}</Button>}
   </Stack>;
 
   function activityValue(change: MemberChange, value?: string) {

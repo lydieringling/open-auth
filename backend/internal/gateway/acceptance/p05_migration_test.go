@@ -95,6 +95,8 @@ func TestP05UpgradeBaseline6(t *testing.T) {
 	applyMigration(t, db, autonomousSessionMigration)
 	applyMigration(t, db, profileMigration)
 	applyMigration(t, db, sharingMigration)
+	applyMigration(t, db, "027_personnel.sql")
+	applyMigration(t, db, "028_personnel_review.sql")
 	var registrations []application.ApplicationView
 	requestJSON(t, admin, s.origin, http.MethodGet, "/v1/management/registrations?registration_id="+reg.String(), "", nil, &registrations, 200)
 	if len(registrations) != 1 || registrations[0].Redirect != s.origin+"/callback/existing" || registrations[0].LaunchURI != "" {

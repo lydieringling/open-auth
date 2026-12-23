@@ -7,6 +7,7 @@ export const feedbackCustomizations: Components<Theme> = {
   MuiAlert: {
     styleOverrides: {
       root: { borderRadius: 10 },
+      message: { minWidth: 0, overflow: 'visible', overflowWrap: 'anywhere' },
       action: ({ theme }) => ({
         [`& .${iconButtonClasses.root}`]: {
           border: 0,

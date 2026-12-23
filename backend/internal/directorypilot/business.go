@@ -83,7 +83,7 @@ func (p *Service) projection(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.kind,m.display_name,m.issuer,m.subject,m.person_id,m.state,m.frozen FROM open_auth_directory_person m
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.kind,COALESCE(m.display_name,''),m.issuer,m.subject,m.person_id,m.state,m.frozen FROM open_auth_directory_person m
 		JOIN pilot_person a ON a.issuer=m.issuer AND a.subject=m.subject WHERE m.registration_id=? ORDER BY a.id LIMIT 1000`, reg)
 	if err != nil {
 		fail(w, 503)
@@ -460,7 +460,7 @@ func (p *Service) activity(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO pilot_activity (id,person_id,organization_id,detail,occurred_at,
 			directory_relation_id,directory_valid_from,directory_position_code,directory_position_version)
-			SELECT ?,a.id,r.organization_id,?,UTC_TIMESTAMP(6),r.id,r.valid_from,r.position_code,r.position_version FROM open_auth_directory_relation r
+			SELECT ?,a.id,r.organization_id,?,UTC_TIMESTAMP(6),r.id,r.valid_from,NULL,NULL FROM open_auth_directory_relation r
 			JOIN open_auth_directory_person m ON m.registration_id=r.registration_id AND m.issuer=r.issuer AND m.subject=r.subject
 			JOIN open_auth_directory_state d ON d.registration_id=r.registration_id JOIN pilot_person a ON a.issuer=r.issuer AND a.subject=r.subject
 			WHERE a.id=? AND a.enabled AND a.platform_person_id=m.person_id AND m.state='active' AND NOT m.frozen AND r.registration_id=? AND r.kind='membership'

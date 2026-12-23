@@ -1,12 +1,13 @@
 import { alpha, Theme, Components } from '@mui/material/styles';
 import { outlinedInputClasses } from '@mui/material/OutlinedInput';
+import { formHelperTextClasses } from '@mui/material/FormHelperText';
 import { svgIconClasses } from '@mui/material/SvgIcon';
 import { toggleButtonGroupClasses } from '@mui/material/ToggleButtonGroup';
 import { toggleButtonClasses } from '@mui/material/ToggleButton';
 import CheckBoxOutlineBlankRoundedIcon from '@mui/icons-material/CheckBoxOutlineBlankRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded';
-import { gray, brand } from '../themePrimitives';
+import { gray, brand, orange } from '../themePrimitives';
 
 /* eslint-disable import/prefer-default-export */
 export const inputsCustomizations: Components<Theme> = {
@@ -32,6 +33,7 @@ export const inputsCustomizations: Components<Theme> = {
         boxShadow: 'none',
         borderRadius: (theme.vars || theme).shape.borderRadius,
         textTransform: 'none',
+        transition: 'background-color 100ms ease-in, border-color 100ms ease-in, box-shadow 100ms ease-in',
         variants: [
           {
             props: {
@@ -104,6 +106,37 @@ export const inputsCustomizations: Components<Theme> = {
               '&:active': {
                 backgroundColor: brand[700],
                 backgroundImage: 'none',
+              },
+            },
+          },
+          {
+            props: {
+              color: 'warning',
+              variant: 'contained',
+            },
+            style: {
+              color: gray[900],
+              backgroundColor: orange[400],
+              '&:hover': { backgroundColor: orange[500] },
+              '&:active': { backgroundColor: orange[500] },
+              ...theme.applyStyles('dark', {
+                backgroundColor: orange[300],
+                '&:hover': { backgroundColor: orange[400] },
+                '&:active': { backgroundColor: orange[500] },
+              }),
+            },
+          },
+          {
+            props: {
+              variant: 'contained',
+            },
+            style: {
+              '&.Mui-disabled': {
+                backgroundImage: 'none',
+                boxShadow: 'none',
+                backgroundColor: (theme.vars || theme).palette.action.disabledBackground,
+                color: (theme.vars || theme).palette.text.secondary,
+                borderColor: (theme.vars || theme).palette.divider,
               },
             },
           },
@@ -373,6 +406,15 @@ export const inputsCustomizations: Components<Theme> = {
           color: gray[500],
         },
       },
+    },
+  },
+  MuiFormHelperText: {
+    styleOverrides: {
+      root: ({ theme }) => ({
+        [`&.${formHelperTextClasses.disabled}`]: {
+          color: (theme.vars || theme).palette.text.secondary,
+        },
+      }),
     },
   },
   MuiOutlinedInput: {

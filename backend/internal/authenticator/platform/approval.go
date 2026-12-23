@@ -562,6 +562,9 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, r approval, log
 			return operation.Result{}, err
 		}
 	case "transfer", "assign_child", "leave":
+		if err := closeAppointmentRequests(ctx, tx, r.old); err != nil {
+			return operation.Result{}, err
+		}
 		if err := organization.EndMembership(ctx, tx, r.old, change); err != nil {
 			return operation.Result{}, err
 		}
@@ -572,6 +575,9 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, r approval, log
 		if err := recordMembershipChange(ctx, tx, log, r.subject, name, "left"); err != nil {
 			return operation.Result{}, err
 		}
+	}
+	if err := syncTasks(ctx, tx, r.base); err != nil {
+		return operation.Result{}, err
 	}
 	if r.kind != "leave" && r.kind != "resign" {
 		if _, err := tx.ExecContext(ctx, "UPDATE account SET home_base_id=? WHERE id=? AND home_base_id IS NULL", r.base[:], r.subject[:]); err != nil {

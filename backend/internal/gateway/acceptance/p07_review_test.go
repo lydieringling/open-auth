@@ -27,7 +27,7 @@ func TestP07DirectoryActivityCommit(t *testing.T) {
 	var beforeCommit atomic.Pointer[func(context.Context) error]
 	var statusCalls atomic.Int32
 	client := &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if change := beforeCommit.Load(); change != nil && req.URL.Path == "/v2/application/directory/status" && statusCalls.Add(1) == 2 {
+		if change := beforeCommit.Load(); change != nil && req.URL.Path == "/v3/application/directory/status" && statusCalls.Add(1) == 2 {
 			if err := (*change)(req.Context()); err != nil {
 				return nil, err
 			}
@@ -51,7 +51,7 @@ func TestP07DirectoryActivityCommit(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.origin+"/v2/application/directory/snapshots", bytes.NewReader(body))
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.origin+"/v3/application/directory/snapshots", bytes.NewReader(body))
 			if err != nil {
 				return err
 			}

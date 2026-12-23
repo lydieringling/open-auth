@@ -24,6 +24,9 @@ export interface MemberChange {
   after?: string;
   decision?: string;
   side?: string;
+  fields?: string[];
+  effective_at?: string;
+  applied_at?: string;
 }
 
 export interface MemberAuditEntry {
@@ -40,7 +43,7 @@ export interface MemberAuditEntry {
 export interface Message {
   id: string;
   request_id: string;
-  kind: 'approval' | 'invitation' | 'result' | 'member_change';
+  kind: 'approval' | 'invitation' | 'result' | 'member_change' | 'personnel';
   request_kind: string;
   organization: string;
   side?: string;

@@ -76,18 +76,34 @@ func (p *Service) MaterializeMemberActivity(ctx context.Context) (bool, error) {
 	defer tx.Rollback()
 	var id, recipient uuid.UUID
 	var occurred time.Time
-	err = tx.QueryRowContext(ctx, `SELECT id,recipient_id,occurred_at FROM member_activity
+	var action string
+	err = tx.QueryRowContext(ctx, `SELECT id,recipient_id,occurred_at,changes->>'$[0].action' FROM member_activity
 		WHERE delivered_at IS NULL AND next_attempt_at<=UTC_TIMESTAMP(6) AND retain_until>UTC_TIMESTAMP(6)
-		ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id, &recipient, &occurred)
+		ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id, &recipient, &occurred, &action)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	message := uuid.New()
-	_, err = tx.ExecContext(ctx, `INSERT INTO platform_message (id,member_activity_id,recipient_id,created_at) VALUES (?,?,?,?)
-		ON DUPLICATE KEY UPDATE id=id`, message[:], id[:], recipient[:], occurred)
+	deliver := true
+	if action == "personnel_task" || action == "personnel_vacancy" {
+		ids, err := liveHRTasks(ctx, tx, recipient, id)
+		if err != nil {
+			return false, err
+		}
+		deliver = len(ids) == 1
+	}
+	if deliver {
+		message := uuid.New()
+		// The organization result already attaches this activity for its
+		// participants. Other recipients still need a stand-alone message.
+		_, err = tx.ExecContext(ctx, `INSERT INTO platform_message (id,member_activity_id,recipient_id,created_at)
+			SELECT ?,?,?,? FROM member_activity a WHERE a.id=? AND NOT EXISTS(
+				SELECT 1 FROM platform_notification_event e JOIN approval_request r ON r.id=e.request_id
+				WHERE e.operation_id=a.operation_id AND e.kind='result' AND a.recipient_id IN (r.subject_id,r.initiator_id))
+			ON DUPLICATE KEY UPDATE platform_message.id=platform_message.id`, message[:], id[:], recipient[:], occurred, id[:])
+	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "UPDATE member_activity SET delivered_at=UTC_TIMESTAMP(6) WHERE id=?", id[:])
 	}
@@ -121,6 +137,8 @@ func (p *Service) RunNotifications(ctx context.Context) {
 			nextCleanup = time.Now().Add(time.Minute)
 		}
 		p.drainNotifications(ctx, p.ExpireApproval)
+		p.drainNotifications(ctx, p.ProcessPersonnel)
+		p.drainNotifications(ctx, p.Applications.ExpirePersonnelSharing)
 		p.drainNotifications(ctx, p.MaterializeNotification)
 		p.drainNotifications(ctx, p.Credentials.ReportMemberOutcome)
 		p.drainNotifications(ctx, p.MaterializeMemberActivity)

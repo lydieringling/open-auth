@@ -76,7 +76,7 @@ func (g routes) registerM3(register registerRoute) {
 	})
 	register("PUT "+api+"/profile/avatar", writeAvatar)
 	register("DELETE "+api+"/profile/avatar", writeAvatar)
-	register("POST "+api+"/management/registrations/{id}/lifecycle", writePlatformID(g, p.Applications.ChangeRegistration))
+	register("POST "+api+"/management/registrations/{id}/lifecycle", writePlatformIDLimit(g, p.Applications.ChangeRegistration, sharingBodyLimit))
 	register("POST "+api+"/management/registrations/{id}/directory", writePlatformID(g, p.Applications.ConfigureDirectory))
 	register("GET "+api+"/management/registrations/{id}/directory", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		id, err := uuid.Parse(r.PathValue("id"))

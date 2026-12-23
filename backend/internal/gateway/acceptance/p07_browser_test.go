@@ -38,12 +38,6 @@ func TestP07Browser(t *testing.T) {
 		"acting_org_id": former, "account_id": subject.id, "valid_from": "2026-01-31T16:00:00Z", "valid_until": "2026-02-01T16:00:00Z",
 		"reason": "P07 browser historical membership fixture",
 	}, &past, 200)
-	position, assignment := uuid.New(), uuid.New()
-	sqlExec(t, s.db, "INSERT INTO position_entry (id,base_id,code,name) VALUES (?,?,'P07-HISTORY',?)",
-		position[:], f.owner.Base[:], "历史样板职位（现名）")
-	sqlExec(t, s.db, `INSERT INTO position_assignment (id,membership_id,position_id,assigned_name,valid_from,valid_until,recorded_at,actor_id,operation_id,reason)
-		SELECT ?,membership_id,?,?,valid_from,valid_until,recorded_at,actor_id,operation_id,'P07 browser historical position'
-		FROM membership_revision WHERE membership_id=?`, assignment[:], position[:], "历史样板职位", past.ID[:])
 	app := f.register(t, "p07-browser-app")
 	other.register(t, "p07-browser-peer")
 	sqlExec(t, s.db, "UPDATE app_registration SET credential_expires_at='2037-01-01 00:00:00' WHERE id=?", app.ID[:])
@@ -89,10 +83,6 @@ func TestP07Browser(t *testing.T) {
 	}
 	if count(t, s.db, "SELECT COUNT(*) FROM app_registration WHERE id=? AND close_at='2027-11-07 09:30:00'", app.ID[:]) != 1 {
 		t.Fatal("the scheduled action did not preserve the selected UTC instant")
-	}
-	if ended := count(t, s.db, `SELECT COUNT(*) FROM position_assignment pa
-		JOIN membership m ON m.id=pa.membership_id WHERE m.org_id=? AND m.account_id=? AND pa.valid_until IS NOT NULL`, org[:], subject.id[:]); ended != 2 {
-		t.Fatalf("ended label assignments = %d, want 2", ended)
 	}
 	t.Log(string(output))
 }

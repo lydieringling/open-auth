@@ -65,14 +65,14 @@ func TestP07OrganizationSource(t *testing.T) {
 	requestJSON(t, f.user, s.origin, "POST", positionPath, "", position, nil, 409)
 	assignment := "/v1/management/memberships/" + membership.String() + "/position"
 	assign := map[string]any{"acting_org_id": source, "position_id": item.ID, "expected_version": "1", "reason": "Generated assignment"}
-	requestJSON(t, staff.browser, s.origin, "POST", assignment, "", assign, nil, 403)
-	requestJSON(t, f.user, s.origin, "POST", assignment, "", assign, nil, 200)
-	requestJSON(t, f.user, s.origin, "POST", assignment, "", assign, nil, 409)
+	requestJSON(t, staff.browser, s.origin, "POST", assignment, "", assign, nil, 404)
+	requestJSON(t, f.user, s.origin, "POST", assignment, "", assign, nil, 404)
+	requestJSON(t, f.user, s.origin, "POST", assignment, "", assign, nil, 404)
 
 	pilot := p06Pilot(t, f, "p07-organization", directorypilot.Administrative, "mirror", "maintenance", []uuid.UUID{source}, false, nil)
 	path := "/v1/management/registrations/" + pilot.app.ID.String() + "/directory"
 	config := map[string]any{"mapping_mode": "complete", "permission": "mirror", "local_accounts": "maintenance",
-		"include_positions": true, "root_ids": []uuid.UUID{source}, "expected_version": "2", "reason": "Verify field-specific projection"}
+		"include_display_name": true, "root_ids": []uuid.UUID{source}, "expected_version": "2", "reason": "Verify field-specific projection"}
 	requestJSON(t, f.admin, s.origin, "POST", path, "", config, nil, 200)
 	sync := func() {
 		t.Helper()
@@ -81,7 +81,7 @@ func TestP07OrganizationSource(t *testing.T) {
 		}
 	}
 	sync()
-	if count(t, pilot.db, `SELECT COUNT(*) FROM open_auth_directory_relation WHERE id=? AND position_code='TEST-P07'
+	if count(t, pilot.db, `SELECT COUNT(*) FROM open_auth_directory_relation WHERE id=?
 		AND valid_from IS NOT NULL`, membership.String()) != 1 ||
 		count(t, pilot.db, "SELECT COUNT(*) FROM open_auth_directory_relation WHERE organization_id<>?", source.String()) != 0 {
 		t.Fatal("authorized snapshot lacked the label or crossed its root")
@@ -90,15 +90,11 @@ func TestP07OrganizationSource(t *testing.T) {
 		"expected_version": "1", "reason": "Fixture rename"}
 	requestJSON(t, f.user, s.origin, "POST", positionPath, "", edited, nil, 200)
 	sync()
-	if count(t, pilot.db, "SELECT COUNT(*) FROM open_auth_directory_relation WHERE id=? AND position_name='Fixture renamed' AND position_version=2",
-		membership.String()) != 1 {
-		t.Fatal("incremental projection omitted the updated label")
-	}
 	oldEpoch := pilot.status(t, s).Epoch
-	config["expected_version"], config["include_positions"] = "3", false
+	config["expected_version"], config["include_display_name"] = "3", false
 	requestJSON(t, f.admin, s.origin, "POST", path, "", config, nil, 200)
 	sync()
-	if pilot.status(t, s).Epoch == oldEpoch || count(t, pilot.db, "SELECT COUNT(*) FROM open_auth_directory_relation WHERE position_code IS NOT NULL") != 0 {
+	if pilot.status(t, s).Epoch == oldEpoch || count(t, pilot.db, "SELECT COUNT(*) FROM open_auth_directory_person WHERE display_name IS NOT NULL") != 0 {
 		t.Fatal("field revocation did not rebuild and clear the projection")
 	}
 	edited["expected_version"], edited["enabled"] = "2", false
@@ -136,10 +132,9 @@ func TestP07OrganizationSource(t *testing.T) {
 			newRelation = relation
 		}
 	}
-	if len(history) != 3 || len(old.Positions) != 1 || old.Positions[0].ValidUntil == nil ||
+	if len(history) != 3 ||
 		len(old.Revisions) != 2 || old.Revisions[0].ValidUntil == nil || len(newRelation.Revisions) != 1 ||
-		!old.Revisions[0].ValidUntil.Equal(newRelation.Revisions[0].ValidFrom) ||
-		!old.Positions[0].ValidUntil.Equal(newRelation.Revisions[0].ValidFrom) || old.Positions[0].AssignedName != "Fixture operator" {
+		!old.Revisions[0].ValidUntil.Equal(newRelation.Revisions[0].ValidFrom) {
 		t.Fatalf("transfer did not preserve a single business boundary or the prior assignment: %+v", history)
 	}
 	requestJSON(t, f.admin, s.origin, "GET", historyPath+"?at="+url.QueryEscape(before.Format(time.RFC3339Nano)), "", nil, &history, 200)

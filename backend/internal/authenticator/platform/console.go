@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
-	"open-auth/internal/authenticator/account"
+
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -140,9 +140,9 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 		return out, err
 	}
 	if len(members) == 0 {
-		err := tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.kind,CAST(a.hire_date AS CHAR),`+account.HireDateExempt+`
+		err := tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.kind
 			FROM account a WHERE a.id=? AND EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=?)`,
-			id[:], org[:]).Scan(&out.ID, &out.Login, &out.Display, &out.State, &out.Frozen, &out.Version, &out.Kind, &out.HireDate, &out.HireDateExempt)
+			id[:], org[:]).Scan(&out.ID, &out.Login, &out.Display, &out.State, &out.Frozen, &out.Version, &out.Kind)
 		if err != nil {
 			return out, operation.DomainError(err)
 		}

@@ -1,5 +1,11 @@
+export interface ResponseWarning {
+  code: string;
+  kind?: string;
+  object_id?: string;
+}
+
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly requestId?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly requestId?: string, readonly warnings?: ResponseWarning[]) {
     super(code || `HTTP ${status}`);
   }
 }
@@ -7,15 +13,15 @@ export class ApiError extends Error {
 export const sessionExpiredEvent = 'open-auth-session-expired';
 export const workbenchChangedEvent = 'open-auth-workbench-changed';
 
-async function request(path: string, init?: RequestInit) {
+export async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (!response.ok) {
     if (response.status === 401 && !init?.signal?.aborted && path !== '/v1/management/me' &&
-      /^\/v1\/(management\/|profile(?:[/?]|$)|platform\/)/.test(path)) {
+      /^\/v1\/(management\/|profile(?:[/?]|$)|platform\/|personnel\/)/.test(path)) {
       window.dispatchEvent(new Event(sessionExpiredEvent));
     }
     const body = await response.json().catch(() => null);
-    throw new ApiError(response.status, body?.error?.code, body?.request_id);
+    throw new ApiError(response.status, body?.error?.code, body?.request_id, Array.isArray(body?.warnings) ? body.warnings : undefined);
   }
   return response;
 }
@@ -50,13 +56,14 @@ export async function avatarMutation<T>(file: File | undefined, version: string,
   });
 }
 
-async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>, signal?: AbortSignal) {
+export async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>, signal?: AbortSignal) {
   const csrf = document.cookie.match(/(?:^|;\s*)(?:__Host-)?open_auth_csrf=([^;]*)/)?.[1] ?? '';
   const response = await request('/v1' + path, {
     method, body, signal,
     headers: { ...headers, 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
   });
-  if (/^\/management\/(?:membership-requests|requests|accounts|memberships|duties|organizations|registrations)(?:\/|$)/.test(path)) {
+  if (/^\/management\/(?:membership-requests|requests|accounts|memberships|duties|organizations|registrations)(?:\/|$)/.test(path) ||
+    /^\/personnel\/(?:grants|submit|decide)$/.test(path)) {
     window.dispatchEvent(new Event(workbenchChangedEvent));
   }
   return response.status === 204 ? undefined as T : response.json();

@@ -6,3 +6,4 @@
 /backend/open-auth.exe
 /web/frontend/dist/
 /web/frontend/node_modules/
+/web/frontend/tsconfig.tsbuildinfo

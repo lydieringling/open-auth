@@ -11,7 +11,9 @@ import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import GroupOutlined from '@mui/icons-material/GroupOutlined';
 import BadgeOutlined from '@mui/icons-material/BadgeOutlined';
 import AdminPanelSettingsOutlined from '@mui/icons-material/AdminPanelSettingsOutlined';
+import AssignmentIndOutlined from '@mui/icons-material/AssignmentIndOutlined';
 import type { Me } from '../api/management';
+import { personnelPath } from '../hooks/usePersonnelWorkspace';
 import { orgPath } from '../router/workspaceContext';
 
 interface NavigationItem {
@@ -39,6 +41,7 @@ const pageKeys = {
   '/account/organizations': 'pages.browseOrganizations',
   '/account/applications': 'pages.personalApplications',
   '/orgs': 'pages.chooseOrganization',
+  '/orgs/personnel': 'pages.personnel',
   '/system': 'pages.systemOverview',
   '/system/organizations': 'pages.organizations',
   '/system/accounts': 'pages.accounts',
@@ -61,7 +64,7 @@ const publicItems = [
 ];
 
 export function dashboardNavigation(me: Me | undefined, actingOrgId: string | undefined, showRegister: boolean,
-  organizationCount?: number, systemCount?: number): NavigationGroup[] {
+  organizationCount?: number, systemCount?: number, personnelRole = false, personnelCount?: number): NavigationGroup[] {
   const navigation: NavigationGroup[] = [{
     id: 'public',
     items: showRegister ? [...publicItems, item('/register', <PersonAddRounded />)] : publicItems,
@@ -81,19 +84,21 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
       item('/account/audit', <ReceiptLongOutlined />),
     ],
   });
-  if (me.duties.length) {
+  if (me.duties.length || personnelRole) {
     const root = actingOrgId && orgPath(actingOrgId);
     navigation.push({
       id: 'organization',
-      items: root ? [
+      items: [...(root ? [
         { path: root, titleKey: pageKeys.orgOverview, icon: <HomeRounded /> },
         { path: root + '/members', titleKey: pageKeys.members, icon: <GroupOutlined /> },
         { path: root + '/duties', titleKey: pageKeys.duties, icon: <BadgeOutlined /> },
         { path: root + '/approvals', titleKey: pageKeys['/system/approvals'], icon: <FactCheckRounded />, count: organizationCount },
         { path: root + '/grants', titleKey: pageKeys.grants, icon: <AppsRounded /> },
-        { path: root + '/audit', titleKey: pageKeys['/system/audit'], icon: <ReceiptLongOutlined /> },
-        item('/orgs', <AccountTreeRounded />),
-      ] : [item('/orgs', <AccountTreeRounded />)],
+      ] : []),
+        ...(personnelRole ? [{ ...item(personnelPath, <AssignmentIndOutlined />), count: personnelCount }] : []),
+        ...(root ? [{ path: root + '/audit', titleKey: pageKeys['/system/audit'], icon: <ReceiptLongOutlined /> }] : []),
+        ...(me.duties.length ? [item('/orgs', <AccountTreeRounded />)] : []),
+      ],
     });
   }
   if (me.system_admin) {

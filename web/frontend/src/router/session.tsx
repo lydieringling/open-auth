@@ -3,6 +3,7 @@ import { matchPath, Outlet, useLocation } from 'react-router';
 import { ApiError, sessionExpiredEvent } from '../api/client';
 import type { Me, Profile } from '../api/management';
 import { useResource } from '../hooks/useResource';
+import { isPersonnelPath, personnelPath } from './personnelRoutes';
 import useMailCode from '../hooks/useMailCode';
 import { useSessionDeadline } from '../hooks/useSessionDeadline';
 
@@ -53,13 +54,15 @@ export function useSession() {
 export function PlatformSession() {
   const { pathname, key } = useLocation();
   const browsing = matchPath('/account/organizations/*', pathname);
-  const current = useResource<Me>('/management/me', undefined, browsing ? '/account/organizations' : pathname);
+  const personnel = isPersonnelPath(pathname);
+  const current = useResource<Me>('/management/me', undefined, browsing ? '/account/organizations' : personnel ? personnelPath : pathname);
   const lastPath = useRef(pathname);
   const verify = useEffectEvent(() => current.reload());
   useEffect(() => {
-    if (lastPath.current !== pathname && browsing && matchPath('/account/organizations/*', lastPath.current)) verify();
+    if (lastPath.current !== pathname && (browsing && matchPath('/account/organizations/*', lastPath.current) ||
+      personnel && isPersonnelPath(lastPath.current))) verify();
     lastPath.current = pathname;
-  }, [pathname, browsing]);
+  }, [pathname, browsing, personnel]);
   const emailCode = useMailCode(pathname === '/credentials/email');
   const [expired, setExpired] = useState(false);
   const [timeZone, setTimeZone] = useState<{ zone: string; version: string; scope: string }>();

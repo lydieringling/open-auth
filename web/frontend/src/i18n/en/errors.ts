@@ -13,6 +13,7 @@ export default {
     PRECONDITION_REQUIRED: 'Missing version. Refresh and retry.',
     TERMINAL_STATE: 'This record is closed.',
     IMAGE_TOO_LARGE: 'Image exceeds size limit.',
+    FILE_TOO_LARGE: 'Personnel document exceeds the 10 MiB limit. Choose a smaller file.',
     UNSUPPORTED_IMAGE_TYPE: 'Choose a JPEG or PNG image.',
     INVALID_IMAGE: 'Invalid image or too many pixels.',
     DEADLINE_EXCEEDED: 'Request timed out. Check the original receipt.',

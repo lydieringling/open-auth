@@ -28,6 +28,7 @@ import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import { useWorkbenchSummary } from '../../hooks/useWorkbenchSummary';
 import { useActivityActionLabel } from '../../i18n/useMessageLabel';
 import { useSession } from '../../router/session';
+import { canViewPersonnel, personalPersonnelPath } from '../../hooks/usePersonnelWorkspace';
 import { useAccountTime } from '../../time/useAccountTime';
 import ApplicationCard from './ApplicationCard';
 import { completeGuideStep, guideProgress } from './personalPreferences';
@@ -70,11 +71,11 @@ export default function AccountOverview() {
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{name}</Typography>
           <Typography variant="body2" color="text.secondary">{t('account.loginName', { loginName: me.login_name })} · {t('account.suffix')} #{me.id.slice(-8)}</Typography>
           {base.data?.[0] && <Typography variant="body2" color="text.secondary">{t('workspace.base')} · {base.data[0].name}</Typography>}
-          {profile.data?.hire_date && <Typography variant="body2" color="text.secondary">{t('hireDate.label')} · {profile.data.hire_date}</Typography>}
         </Box>
       </Stack>
       <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
         <Button component={Link} to="/account?view=profile" variant="contained">{t('navigation:pages.profile')}</Button>
+        {canViewPersonnel(me) && <Button component={Link} to={personalPersonnelPath} variant="outlined">{t('navigation:pages.personalPersonnel')}</Button>}
         {!restricted && <Button component={Link} to="/account?view=security" variant="outlined">{t('account.security')}</Button>}
         {!me.system_admin && <Button component={Link} to="/account/applications" variant="outlined">{t('navigation:pages.personalApplications')}</Button>}
       </Stack>

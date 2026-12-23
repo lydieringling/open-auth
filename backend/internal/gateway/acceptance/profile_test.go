@@ -231,6 +231,9 @@ func avatarMongo(t *testing.T, sqlDB *sql.DB) *mongo.Database {
 	properties["thumbnail_jpeg"] = bson.M{"bsonType": "binData"}
 	imageSchema["properties"] = properties
 	pairedValidator := bson.M{"$and": bson.A{bson.M{"$jsonSchema": imageSchema}, validator.Rules[1]}}
+	if err := db.CreateCollection(ctx, "personnel_blob"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.CreateCollection(ctx, "avatar_blob", options.CreateCollection().SetValidator(pairedValidator)); err != nil {
 		t.Fatal(err)
 	}
@@ -347,10 +350,9 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 	f.s.avatars = profile.NewAvatars(db)
 	f.s.rebuild(t)
 	a, b := f.register(t, "profile-a"), f.register(t, "profile-b")
-	f.lifecycle(t, a.ID, "", "configure", "1", map[string]any{"sync_display_name": true, "member_sharing": map[string]any{"profile_events": true}}, 200)
+	f.lifecycle(t, a.ID, "", "configure", "1", map[string]any{"sync_display_name": true, "streams": map[string]any{"platform_profile": map[string]any{"read": []string{"display_name"}, "subscribe": []string{"display_name"}}}}, 200)
 	before := f.admit(t, a, "profile-a")
-	var start application.MemberPage
-	appCall(t, f.s, a.AppCredential, "POST", "/members/start", map[string]any{}, &start, 200)
+	start := startStream(t, f, a.AppCredential, "platform_profile")
 	f.admit(t, b, "profile-b")
 	var self, manager profile.View
 	getProfile := func(client *http.Client, out *profile.View) {
@@ -507,10 +509,10 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 	if count(t, f.s.db, "SELECT COUNT(*) FROM outbox_event") != 0 {
 		t.Fatal("profile data entered security events")
 	}
-	var events application.MemberPage
-	params := map[string]any{"stream_epoch": start.Epoch}
-	appCall(t, f.s, a.AppCredential, "POST", "/members/pull", params, &events, 200)
-	if len(events.Events) != 1 || events.Events[0].Type != "profile_changed" || events.Events[0].Subject != before.Subject || len(events.Events[0].Fields) != 1 || events.Events[0].Fields[0] != "display_name" {
+	var events application.StreamResult
+	params := map[string]any{"epoch": start.Epoch, "authorization_version": start.Authorization}
+	appCall(t, f.s, a.AppCredential, "POST", "/streams/platform_profile/pull", params, &events, 200)
+	if len(events.Events) != 1 || events.Events[0].Type != "platform_profile_changed" || events.Events[0].Subject != before.Subject || len(events.Events[0].Fields) != 1 || events.Events[0].Fields[0] != "display_name" {
 		t.Fatalf("profile projection %+v", events)
 	}
 	var snapshot application.Snapshot
@@ -519,7 +521,7 @@ func TestM3ProfileMongoAndDisplayNameFiltering(t *testing.T) {
 		t.Fatal("authorized display name missing from snapshot")
 	}
 	f.lifecycle(t, a.ID, "", "configure", "2", map[string]any{"sync_display_name": false}, 200)
-	appCall(t, f.s, a.AppCredential, "POST", "/members/pull", params, nil, 403)
+	appCall(t, f.s, a.AppCredential, "POST", "/streams/platform_profile/pull", params, nil, 403)
 	var stripped application.Snapshot
 	appCall(t, f.s, a.AppCredential, "POST", "/events/reconcile", map[string]any{"snapshot_ref": snapshot.Ref, "offset": 0}, &stripped, 200)
 	if len(stripped.Items) != 1 || stripped.Items[0].DisplayName != "" || stripped.Watermark != snapshot.Watermark {

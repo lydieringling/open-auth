@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import Chip from '@mui/material/Chip';
 import { useState } from 'react';
 import Alert from '@mui/material/Alert';
@@ -19,6 +20,9 @@ import { NoteField, option } from '../../components/forms/managementFields';
 import MutationForm, { text } from '../../components/forms/MutationForm';
 import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
 import { useResource } from '../../hooks/useResource';
+import { usePersonnelWorkspace } from '../../hooks/usePersonnelWorkspace';
+import { personnelPagePath } from '../../router/personnelRoutes';
+import { useSession } from '../../router/session';
 import { defaultTimeZone, resolveLocalTime, type LocalTime } from '../../time/calendar';
 import { useAccountTime } from '../../time/useAccountTime';
 
@@ -129,11 +133,12 @@ function Relationship({ relation, member, readOnly, editing, onEdit, onSaved, re
 }) {
   const { t } = useTranslation('management');
   const { format } = useAccountTime();
+  const { me } = useSession();
+  const workspace = usePersonnelWorkspace();
+  const duty = member !== me.id && relation.current && !me.system_admin
+    ? workspace.data?.duties?.find((candidate) => candidate.org_id === relation.organization_id && candidate.duty_id) : undefined;
   const latest = relation.revisions[0];
   // Dated responses already contain only assignments effective at that instant.
-  const assigned = readOnly ? relation.positions[0] : relation.positions.find((position) => !position.valid_until);
-  const positionName = readOnly ? assigned?.assigned_name : assigned?.name;
-  const positionKey = relation.id + '/position';
   const historyKey = relation.id + '/history';
   const toggle = (key: string) => onEdit(editing === key ? undefined : key);
   return <Stack spacing={1.5} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
@@ -141,14 +146,12 @@ function Relationship({ relation, member, readOnly, editing, onEdit, onSaved, re
     <RecordFields fields={[
       { label: t('organizationSource.validFrom'), value: format(latest.valid_from) },
       { label: t('organizationSource.validUntil'), value: format(latest.valid_until) },
-      { label: t('organizationSource.position'), value: positionName ?? t('organizationSource.unassigned') },
     ]} />
     {!readOnly && <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: 'wrap' }}>
-      {relation.current && <Button onClick={() => toggle(positionKey)}>{t('organizationSource.assign')}</Button>}
+      {duty?.duty_id && <Button component={Link}
+        to={personnelPagePath({ tab: 'people', mode: 'position', id: member }, { id: duty.duty_id })}>{t('organizationSource.proposePosition')}</Button>}
       <Button onClick={() => toggle(historyKey)}>{t('organizationSource.correct')}</Button>
     </Stack>}
-    {editing === positionKey && <AssignmentForm key={relation.position_version} relation={relation}
-      assigned={assigned?.position_id} refresh={refresh} onSaved={onSaved} />}
     {editing === historyKey && <HistoryForm key={latest.version} org={relation.organization_id} member={member}
       relation={relation} refresh={refresh} onSaved={onSaved} />}
     <details>
@@ -165,43 +168,7 @@ function Relationship({ relation, member, readOnly, editing, onEdit, onSaved, re
         ]} />)}
       </Stack>
     </details>
-    {relation.positions.length > 0 && <details open={readOnly || undefined}>
-      <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>{t('organizationSource.positionHistory')}</Typography>
-      <Stack spacing={1.25} sx={{ mt: 1 }}>
-        {relation.positions.map((position) => <RecordFields key={position.id} fields={[
-          { label: t('organizationSource.position'), value: position.code + ' · ' + position.assigned_name },
-          { label: t('organizationSource.version'), value: position.version },
-          { label: t('organizationSource.validFrom'), value: format(position.valid_from) },
-          { label: t('organizationSource.validUntil'), value: format(position.valid_until) },
-          { label: t('organizationSource.recordedAt'), value: format(position.recorded_at) },
-          { label: t('organizationSource.actor'), value: position.actor_id },
-          { label: t('fields.note'), value: position.reason },
-          { label: t('organizationSource.endReason'), value: position.end_reason },
-        ]} />)}
-      </Stack>
-    </details>}
   </Stack>;
-}
-
-function AssignmentForm({ relation, assigned, refresh, onSaved }: {
-  relation: RosterRelationship; assigned?: string; refresh: () => void; onSaved: () => void;
-}) {
-  const { t } = useTranslation('management');
-  const query = useResource<PositionCatalog>(catalogPath(relation.organization_id));
-  const [value, setValue] = useState(assigned ?? EMPTY_ID);
-  return <Resource query={query} loadingShape="fields">{({ entries }) => (
-    <MutationForm endpoint={'/management/memberships/' + relation.id + '/position'} lookupReceipt
-      action={t('organizationSource.saveAssignment')} disabled={value === (assigned ?? EMPTY_ID)}
-      fields={(data) => ({ acting_org_id: relation.organization_id, position_id: value, expected_version: relation.position_version, reason: text(data, 'reason') })}
-      onSuccess={onSaved} onConflict={refresh}>
-      <Field select label={t('organizationSource.position')} value={value} onChange={(event) => setValue(event.target.value)}>
-        {option(EMPTY_ID, t('organizationSource.unassigned'))}
-        {entries.filter((entry) => entry.enabled || entry.id === assigned).map((entry) =>
-          option(entry.id, entry.code + ' · ' + entry.name))}
-      </Field>
-      <NoteField />
-    </MutationForm>
-  )}</Resource>;
 }
 
 function HistoryForm({ org, member, relation, refresh, onSaved }: {

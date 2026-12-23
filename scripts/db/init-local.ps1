@@ -8,7 +8,7 @@ Import-Module (Join-Path $root 'scripts/dev/environment.psm1')
 $EnvFile = Get-DevelopmentEnvPath $EnvFile
 $compose = Get-DevelopmentComposeArgs $EnvFile
 $schema = Join-Path $root 'schemas/mysql'
-$expectedVersion = '16'
+$expectedVersion = '18'
 
 Invoke-WithDevelopmentEnvironment $EnvFile {
     param($settings)
@@ -51,6 +51,7 @@ Invoke-WithDevelopmentEnvironment $EnvFile {
     $collection = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/001_avatar.js') -Raw -Encoding utf8
     $pair = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/002_avatar_storage_owner.js') -Raw -Encoding utf8
     $thumbnails = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/003_avatar_thumbnail.js') -Raw -Encoding utf8
+    $documents = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/004_personnel.js') -Raw -Encoding utf8
     @"
 const avatarDatasetId = '$datasetId';
 if (db.getCollectionInfos({ name: 'avatar_blob' }).length === 0) {
@@ -58,6 +59,7 @@ $collection
 }
 $pair
 $thumbnails
+$documents
 "@ | & docker @compose exec -T mongo sh -c $mongo mongosh $mongoDatabase --file /dev/stdin
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the paired local avatar database.' }
     Write-Output "Avatar database $mongoDatabase is paired with $database."

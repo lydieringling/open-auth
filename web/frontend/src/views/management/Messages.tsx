@@ -22,12 +22,13 @@ import Field from '../../components/forms/Field';
 import { option } from '../../components/forms/managementFields';
 import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
+import { hasPersonnelRole, personnelPath, usePersonnelWorkspace } from '../../hooks/usePersonnelWorkspace';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useMessageLabel } from '../../i18n/useMessageLabel';
 import { orgPath } from '../../router/workspaceContext';
 import { MemberChanges } from './MemberAudit';
 
-const kinds = ['approval', 'invitation', 'result', 'member_change'] as const;
+const kinds = ['approval', 'invitation', 'result', 'member_change', 'personnel'] as const;
 type MessageKindFilter = Message['kind'] | '';
 type MessageFilter = { kind: MessageKindFilter; unread: boolean };
 
@@ -134,6 +135,7 @@ function MessageDetail({ id, embedded }: { id: string; embedded: boolean }) {
   const { t } = useTranslation(['management', 'navigation']);
   const label = useDomainLabel();
   const titleFor = useMessageLabel();
+  const personnel = usePersonnelWorkspace();
   const { state } = useLocation();
   const endpoint = messageEndpoint(embedded) + '/' + encodeURIComponent(id);
   const query = useResource<Message>(endpoint);
@@ -187,7 +189,10 @@ function MessageDetail({ id, embedded }: { id: string; embedded: boolean }) {
         ]} />
         {row.changes && <MemberChanges changes={row.changes} />}
         <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
-          {row.kind !== 'member_change' && <Button component={Link} to={request} variant="contained">{t('messages.openRequest')}</Button>}
+          {row.kind === 'personnel' && hasPersonnelRole(personnel.data) && row.changes?.some((change) =>
+            ['personnel_task', 'personnel_result_vacancy', 'personnel_vacancy', 'personnel_lead_vacancy', 'personnel_grant', 'personnel_submit', 'personnel_result'].includes(change.action)) &&
+            <Button component={Link} to={personnelPath} variant="outlined">{t('navigation:pages.personnel')}</Button>}
+          {row.kind !== 'member_change' && row.kind !== 'personnel' && <Button component={Link} to={request} variant="contained">{t('messages.openRequest')}</Button>}
           {row.activity_id && <Button component={Link} to={memberAuditPath(row.activity_id)}
             variant={row.kind === 'member_change' ? 'contained' : 'outlined'}>{t('messages.openActivity')}</Button>}
           {!current.read_at && <Button disabled={busy} onClick={() => void markRead()}>{t('messages.markRead')}</Button>}

@@ -141,7 +141,11 @@ func (f m3Fixture) freeze(t *testing.T, frozen bool, status int) {
 
 func appCall(t *testing.T, s *testServer, credential, method, path string, body any, out any, status int) {
 	t.Helper()
-	appCallAt(t, s.origin, "/v2/application", credential, method, path, body, out, status)
+	prefix := "/v2/application"
+	if strings.HasPrefix(path, "/subjects/") || strings.HasPrefix(path, "/directory/") || strings.HasPrefix(path, "/streams/") {
+		prefix = "/v3/application"
+	}
+	appCallAt(t, s.origin, prefix, credential, method, path, body, out, status)
 }
 
 func appCallAt(t *testing.T, origin, prefix, credential, method, path string, body any, out any, status int) {
@@ -156,7 +160,7 @@ func appCallAt(t *testing.T, origin, prefix, credential, method, path string, bo
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+credential)
-	if prefix == "/v2/application" && path == "/admissions" {
+	if prefix == "/v2/application" && path == "/admissions" || strings.HasSuffix(path, "/start") {
 		req.Header.Set("Idempotency-Key", uuid.NewString())
 	}
 	res, err := http.DefaultClient.Do(req)

@@ -1,11 +1,10 @@
 package acceptance_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/platform"
-	"open-auth/internal/authenticator/profile"
 )
 
 const memberEndpoint = "/v1/management/accounts/"
@@ -71,123 +69,23 @@ func p08Activity(t *testing.T, f m3Fixture, op, person uuid.UUID) uuid.UUID {
 	return id
 }
 
-func TestP08HireDateAndPersonalAudit(t *testing.T) {
-	f := newM3Fixture(t)
-	s := f.s
-	manager := consolePerson(t, f, f.owner.Base, "P08 Department manager")
-	dept := p06Organization(t, f, f.owner.Base, manager.id, "department", "P08 Department")
-	member := consolePerson(t, f, dept, "P08 Date member")
-	peer := consolePerson(t, f, f.owner.Base, "P08 Unrelated member")
-	cross := p08CrossBase(t, f)
-	p08DrainMessages(t, func() (bool, error) { return s.platform.MaterializeMemberActivity(t.Context()) })
-	const custom = "2020-02-29"
-	getProfile := func(who *http.Client) profile.View {
-		t.Helper()
-		var out profile.View
-		requestJSON(t, who, s.origin, "GET", "/v1/profile", "", nil, &out, 200)
-		return out
-	}
-	var today string
-	if err := s.db.QueryRow(`SELECT CAST(DATE(TIMESTAMPADD(HOUR,8,created_at)) AS CHAR) FROM account WHERE id=?`, member.id[:]).Scan(&today); err != nil {
-		t.Fatal(err)
-	}
-	if date := getProfile(member.browser).HireDate; date == nil || *date != today || getProfile(f.admin).HireDate != nil || getProfile(cross.browser).HireDate != nil {
-		t.Fatal("account creation or exemptions did not produce the expected dates")
-	}
-	version := p08Member(t, f, manager.browser, dept, member.id).Version
-	p08HireDate(t, f, member.browser, dept, member.id, custom, version, "", 403)
-	p08HireDate(t, f, f.user, f.owner.Base, member.id, custom, version, "", 403)
-	p08HireDate(t, f, manager.browser, dept, member.id, "2026-02-30", version, "", 400)
-	p08HireDate(t, f, manager.browser, dept, member.id, nil, version, "", 400)
-	first := p08HireDate(t, f, manager.browser, dept, member.id, custom, version, "p08-change-date", 200)
-	second := p08HireDate(t, f, manager.browser, dept, member.id, custom, version, "p08-change-date", 200)
-	if first.Operation != second.Operation || count(t, s.db, `SELECT COUNT(*) FROM audit_entry WHERE operation_id=? AND action='change_hire_date'
-		AND safe_details->>'$.before'=? AND safe_details->>'$.after'=?`, first.Operation[:], today, custom) != 1 {
-		t.Fatal("date receipt and audit were not idempotent")
-	}
-	p08HireDate(t, f, manager.browser, dept, member.id, "2019-07-03", version, "", 409)
-	unchanged := p08HireDate(t, f, manager.browser, dept, member.id, custom, version+1, "", 200)
-	if count(t, s.db, "SELECT COUNT(*) FROM member_activity WHERE operation_id=?", unchanged.Operation[:]) != 0 {
-		t.Fatal("unchanged date enqueued a notification")
-	}
-	var page platform.MembersPage
-	requestJSON(t, manager.browser, s.origin, "GET", "/v1/management/accounts?acting_org_id="+dept.String()+"&hire_from="+custom+"&hire_to="+custom, "", nil, &page, 200)
-	if len(page.Data) != 1 || page.Data[0].ID != member.id || *page.Data[0].HireDate != custom {
-		t.Fatalf("filtered list did not return the one authorized matching member: %+v", page)
-	}
-	requestJSON(t, member.browser, s.origin, "PATCH", "/v1/profile/time-zone", "", map[string]string{
-		"time_zone": "America/Los_Angeles", "expected_version": fmt.Sprint(version + 1),
-	}, nil, 200)
-	if date := getProfile(member.browser).HireDate; date == nil || *date != custom {
-		t.Fatal("changing the account time zone shifted a pure date")
-	}
-
-	activity := p08Activity(t, f, first.Operation, member.id)
-	if worked, err := s.platform.MaterializeMemberActivity(t.Context()); err != nil || !worked {
-		t.Fatalf("materialize the committed member event: worked=%v, %v", worked, err)
-	}
-	var messages platform.Page[platform.Message]
-	requestJSON(t, member.browser, s.origin, "GET", personalMessages+"?unread=true", "", nil, &messages, 200)
-	if len(messages.Data) != 1 || messages.Data[0].Activity == nil || *messages.Data[0].Activity != activity || messages.Data[0].ReadAt != nil {
-		t.Fatalf("unexpected unread activity for the existing session: %+v", messages)
-	}
-	var delay int64
-	if err := s.db.QueryRow("SELECT TIMESTAMPDIFF(MICROSECOND,occurred_at,delivered_at) FROM member_activity WHERE id=?", activity[:]).Scan(&delay); err != nil || delay < 0 || delay > 5_000_000 {
-		t.Fatalf("commit-to-inbox interval outside the local fixture bound: %d microseconds, %v", delay, err)
-	}
-	var audit platform.MemberAuditEntry
-	requestJSON(t, member.browser, s.origin, "GET", personalAudit+"/"+activity.String(), "", nil, &audit, 200)
-	if audit.Actor == nil || *audit.Actor != manager.id || audit.Org == nil || *audit.Org != dept || len(audit.Changes) != 1 || *audit.Changes[0].After != custom {
-		t.Fatalf("personal detail did not capture date change and acting organization: %+v", audit)
-	}
-	encoded, _ := json.Marshal(audit)
-	if strings.Contains(string(encoded), "Generated P08 audit reason") {
-		t.Fatal("management reason was exposed in personal audit")
-	}
-	var auditPage platform.Page[platform.MemberAuditEntry]
-	requestJSON(t, member.browser, s.origin, "GET", personalAudit+"?limit=1&category=identity", "", nil, &auditPage, 200)
-	if auditPage.Next == "" {
-		t.Fatal("personal audit did not produce a bounded page")
-	}
-	requestJSON(t, peer.browser, s.origin, "GET", personalAudit+"?limit=1&category=identity&cursor="+url.QueryEscape(auditPage.Next), "", nil, nil, 400)
-	requestJSON(t, peer.browser, s.origin, "GET", personalAudit+"/"+activity.String(), "", nil, nil, 404)
-	requestJSON(t, peer.browser, s.origin, "GET", personalMessages+"/"+messages.Data[0].ID.String(), "", nil, nil, 404)
-	requestJSON(t, member.browser, s.origin, "GET", "/v1/management/audit/export", "", nil, nil, 403)
-	requestJSON(t, newBrowser(t), s.origin, "GET", personalAudit, "", nil, nil, 401)
-	requestJSON(t, cross.browser, s.origin, "GET", "/v1/management/messages", "", nil, nil, 403)
-	requestJSON(t, cross.browser, s.origin, "GET", personalAudit+"/"+activity.String(), "", nil, nil, 404)
-	for i := range 50 {
-		id, membership := uuid.New(), uuid.New()
-		sqlExec(t, s.db, `INSERT INTO account (id,home_base_id,login_name,display_name,state,created_at,hire_date)
-			VALUES (?,?,?,?,'pending',UTC_TIMESTAMP(6),?)`, id[:], f.owner.Base[:], fmt.Sprintf("p08-page-%d", i), "P08 additional pending employee", custom)
-		sqlExec(t, s.db, "INSERT INTO membership (id,account_id,org_id,started_at) VALUES (?,?,?,UTC_TIMESTAMP(6))", membership[:], id[:], dept[:])
-	}
-	filter := "/v1/management/accounts?acting_org_id=" + dept.String() + "&hire_from=" + custom + "&hire_to=" + custom
-	requestJSON(t, manager.browser, s.origin, "GET", filter, "", nil, &page, 200)
-	if len(page.Data) != 50 || page.Next == "" {
-		t.Fatal("date-filtered list did not produce a bounded page")
-	}
-	queryCursor := "&cursor=" + url.QueryEscape(page.Next)
-	requestJSON(t, manager.browser, s.origin, "GET", filter+queryCursor, "", nil, &page, 200)
-	if len(page.Data) != 1 || page.Data[0].HireDate == nil || *page.Data[0].HireDate != custom {
-		t.Fatal("the filtered cursor did not stay within the authorized date range")
-	}
-	requestJSON(t, manager.browser, s.origin, "GET", strings.Replace(filter, "hire_from="+custom, "hire_from=2020-02-01", 1)+queryCursor, "", nil, nil, 400)
-	t.Logf("A01/A02/A05/A08 standard and exempt dates, scope and replay verified; healthy commit-to-inbox interval %.1f ms", float64(delay)/1000)
-}
-
 func TestP08ReliableMemberInbox(t *testing.T) {
 	f := newM3Fixture(t)
 	s := f.s
 	peer := consolePerson(t, f, f.owner.Base, "P08 inbox recovery")
 	version := p08Member(t, f, f.admin, uuid.Nil, peer.id).Version
+	notify := func(status int) operation.Result {
+		var out operation.Result
+		requestJSON(t, f.admin, s.origin, "POST", memberEndpoint+peer.id.String()+"/credential-actions", "p08-inbox-retry", map[string]any{"purpose": "reset", "channel": "in_person", "identity_verified": true, "current_password": f.adminPassword, "reason": "P11 inbox test"}, &out, status)
+		return out
+	}
 	sqlExec(t, s.db, `CREATE TRIGGER p08_abort_member BEFORE INSERT ON member_activity FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated rollback'`)
-	p08HireDate(t, f, f.admin, uuid.Nil, peer.id, "2022-04-03", version, "p08-inbox-retry", 503)
+	notify(503)
 	sqlExec(t, s.db, "DROP TRIGGER p08_abort_member")
 	if current := p08Member(t, f, f.admin, uuid.Nil, peer.id); current.Version != version {
 		t.Fatal("failed outbox write did not roll back the account change")
 	}
-	out := p08HireDate(t, f, f.admin, uuid.Nil, peer.id, "2022-04-03", version, "p08-inbox-retry", 200)
+	out := notify(200)
 	activity := p08Activity(t, f, out.Operation, peer.id)
 	sqlExec(t, s.db, `CREATE TRIGGER p08_abort_inbox BEFORE INSERT ON platform_message FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated delivery failure'`)
 	if _, err := s.platform.MaterializeMemberActivity(t.Context()); err == nil {
@@ -272,14 +170,6 @@ func TestP08AffectedMembers(t *testing.T) {
 	assertChange(revoke.Operation, member.id, "application_grant", "source_removed_retained")
 	assertChange(revoke.Operation, groupPeer.id, "application_grant", "access_revoked")
 
-	var position, assigned operation.Result
-	requestJSON(t, f.admin, s.origin, "POST", "/v1/management/organizations/"+base.String()+"/positions", "", map[string]any{
-		"code": "P08-FIXTURE", "name": "P08 Label", "enabled": true, "reason": "Generated position",
-	}, &position, 200)
-	requestJSON(t, f.user, s.origin, "POST", "/v1/management/memberships/"+membership.String()+"/position", "", map[string]any{
-		"acting_org_id": dept, "position_id": position.ID, "expected_version": "1", "reason": "Assign generated position",
-	}, &assigned, 200)
-	assertChange(assigned.Operation, member.id, "membership_position", "changed")
 	var duty operation.Result
 	requestJSON(t, f.user, s.origin, "POST", "/v1/management/duties", "", map[string]any{
 		"acting_org_id": dept, "organization_id": group, "candidate_id": member.id, "reason": "Assign generated work group duty",
@@ -290,10 +180,6 @@ func TestP08AffectedMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := p08Member(t, f, f.admin, uuid.Nil, member.id)
-	if !detail.HireDateExempt || detail.HireDate == nil {
-		t.Fatal("the employee with management duties must have a default before an explicit clearing")
-	}
-	p08HireDate(t, f, f.user, dept, member.id, nil, detail.Version, "", 200)
 	reset := func() operation.Result {
 		t.Helper()
 		var issued operation.Result
@@ -308,9 +194,8 @@ func TestP08AffectedMembers(t *testing.T) {
 		"acting_org_id": dept, "organization_id": group, "remove_duty_id": dutyID, "reason": "Remove the last exempting duty",
 	}, &duty, 200)
 	assertChange(duty.Operation, member.id, "change_duty", "removed")
-	assertChange(duty.Operation, member.id, "change_hire_date", "defaulted")
-	if now := p08Member(t, f, f.admin, uuid.Nil, member.id); now.HireDateExempt || now.HireDate == nil || *now.HireDate != *detail.HireDate {
-		t.Fatal("person leaving exemption did not recover the original default")
+	if now := p08Member(t, f, f.admin, uuid.Nil, member.id); now.Version != detail.Version {
+		t.Fatal("removing duty changed account version")
 	}
 	requestJSON(t, member.browser, s.origin, "POST", "/v1/credentials/actions/redeem", "", map[string]string{
 		"action_code": beforeRestore.Action, "new_password": testSecret(24),
@@ -382,7 +267,7 @@ func TestP08AffectedMembers(t *testing.T) {
 	}
 	loginBrowser(t, member.browser, s.origin, member.Login, member.Password, nil)
 	p08DrainMessages(t, func() (bool, error) { return s.platform.MaterializeMemberActivity(t.Context()) })
-	activity := p08Activity(t, f, assigned.Operation, member.id)
+	activity := p08Activity(t, f, direct.Operation, member.id)
 	var id uuid.UUID
 	if err := s.db.QueryRow("SELECT id FROM platform_message WHERE member_activity_id=?", activity[:]).Scan(&id); err != nil {
 		t.Fatal(err)

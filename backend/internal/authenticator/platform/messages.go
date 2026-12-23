@@ -3,7 +3,7 @@ package platform
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
+
 	"strconv"
 	"time"
 
@@ -30,7 +30,7 @@ type Message struct {
 	Changes      []memberactivity.Change `json:"changes,omitempty"`
 }
 
-const messageFields = `SELECT m.id,e.request_id,COALESCE(e.kind,'member_change'),COALESCE(r.kind,''),COALESCE(o.name,''),COALESCE(e.side,''),s.org_id,
+const messageFields = `SELECT m.id,e.request_id,COALESCE(e.kind,IF(ma.changes->>'$[0].category'='personnel','personnel','member_change')),COALESCE(r.kind,''),COALESCE(o.name,''),COALESCE(e.side,''),s.org_id,
 	COALESCE(e.result_state,''),m.created_at,m.read_at,ma.id,ma.changes `
 
 // All message entry points use the same live visibility predicate.
@@ -41,7 +41,8 @@ const messageScope = `FROM platform_message m
 		AND ma.recipient_id=m.recipient_id AND ma.retain_until>UTC_TIMESTAMP(6)
 	LEFT JOIN organization o ON o.id=r.target_org_id
 	LEFT JOIN approval_step s ON s.request_id=e.request_id AND s.side=e.side
-	WHERE m.recipient_id=? AND ((m.member_activity_id IS NOT NULL AND ma.id IS NOT NULL) OR (NOT ? AND (
+	WHERE m.recipient_id=? AND ((m.member_activity_id IS NOT NULL AND ma.id IS NOT NULL AND
+		(ma.changes->>'$[0].action' NOT IN ` + hrTaskActions + ` OR JSON_CONTAINS(CAST(? AS JSON), JSON_QUOTE(BIN_TO_UUID(ma.id))))) OR (NOT ? AND (
 		(e.kind='invitation' AND r.subject_id=m.recipient_id)
 		OR (e.kind='result' AND (r.subject_id=m.recipient_id OR r.initiator_id=m.recipient_id))
 		OR (e.kind='approval' AND (
@@ -55,14 +56,14 @@ func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 	err := row.Scan(&m.ID, &m.Request, &m.Kind, &m.RequestKind, &m.Organization, &m.Side, &m.StepOrg,
 		&m.ResultState, &m.CreatedAt, &m.ReadAt, &m.Activity, &changes)
 	if err == nil && m.Activity != nil {
-		err = json.Unmarshal(changes, &m.Changes)
+		err = memberactivity.Decode(changes, &m.Changes)
 	}
 	return m, operation.DomainError(err)
 }
 
 func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, unread bool, kind string) (Page[Message], error) {
 	var page Page[Message]
-	if !enumFilter(kind, "approval", "invitation", "result", "member_change") {
+	if !enumFilter(kind, "approval", "invitation", "result", "member_change", "personnel") {
 		return page, engine.ErrInput
 	}
 	tx, err := dbx.Begin(ctx, p.db)
@@ -71,6 +72,10 @@ func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, 
 	}
 	defer tx.Rollback()
 	if err := session.LockActor(ctx, tx, a); err != nil {
+		return page, err
+	}
+	tasks, err := hrTaskFilter(ctx, tx, a.ID, uuid.Nil)
+	if err != nil {
 		return page, err
 	}
 	scope := "message-page/" + a.ID.String() + "/" + strconv.FormatBool(unread)
@@ -82,9 +87,9 @@ func (p *Service) Messages(ctx context.Context, a session.Actor, cursor string, 
 		return page, err
 	}
 	rows, err := tx.QueryContext(ctx, messageFields+messageScope+` AND (NOT ? OR m.read_at IS NULL)
-		AND (?='' OR COALESCE(e.kind,'member_change')=?)
+		AND (?='' OR COALESCE(e.kind,IF(ma.changes->>'$[0].category'='personnel','personnel','member_change'))=?)
 		AND (? OR m.created_at<? OR (m.created_at=? AND m.id>?))
-		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], a.CrossBase, a.System, unread, kind, kind,
+		ORDER BY m.created_at DESC,m.id LIMIT ?`, a.ID[:], tasks, a.CrossBase, a.System, unread, kind, kind,
 		cursor == "", anchor.At, anchor.At, anchor.After[:], pageSize+1)
 	if err != nil {
 		return page, err
@@ -123,8 +128,12 @@ func (p *Service) UnreadMessages(ctx context.Context, a session.Actor) (uint64, 
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return 0, err
 	}
+	tasks, err := hrTaskFilter(ctx, tx, a.ID, uuid.Nil)
+	if err != nil {
+		return 0, err
+	}
 	var total uint64
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) "+messageScope+" AND m.read_at IS NULL", a.ID[:], a.CrossBase, a.System).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) "+messageScope+" AND m.read_at IS NULL", a.ID[:], tasks, a.CrossBase, a.System).Scan(&total); err != nil {
 		return 0, err
 	}
 	return total, tx.Commit()
@@ -140,7 +149,19 @@ func (p *Service) Message(ctx context.Context, a session.Actor, id uuid.UUID, ma
 		return Message{}, err
 	}
 	read := func(tx *sql.Tx) (Message, error) {
-		return scanMessage(tx.QueryRowContext(ctx, messageFields+messageScope+" AND m.id=?", a.ID[:], a.CrossBase, a.System, id[:]))
+		var activity uuid.UUID
+		err := tx.QueryRowContext(ctx, "SELECT member_activity_id FROM platform_message WHERE id=? AND recipient_id=?", id[:], a.ID[:]).Scan(&activity)
+		if err != nil {
+			return Message{}, operation.DomainError(err)
+		}
+		tasks := "[]"
+		if activity != uuid.Nil {
+			tasks, err = hrTaskFilter(ctx, tx, a.ID, activity)
+			if err != nil {
+				return Message{}, err
+			}
+		}
+		return scanMessage(tx.QueryRowContext(ctx, messageFields+messageScope+" AND m.id=?", a.ID[:], tasks, a.CrossBase, a.System, id[:]))
 	}
 	m, err := read(tx)
 	if err != nil {

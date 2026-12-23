@@ -236,8 +236,10 @@ async function verifyPublicPages() {
           } else {
             const ids = await page.locator('article [id]').evaluateAll((nodes) => nodes.map((el) => el.id));
             assert.equal(new Set(ids).size, ids.length);
-            assert(ids.includes('guide-从我的应用快速登录') && ids.includes('protocol-应用组织目录'));
-            assert.equal(await page.locator('#chapters a').count(), ids.length);
+            assert(ids.includes('guide-从我的应用快速登录') && ids.includes('protocol-应用组织目录') && ids.includes('personnel'));
+            const headings = await page.locator('article h2[id], article h3[id]').count();
+            assert.equal(await page.locator('#chapters a').count(), headings);
+            assert.equal(await page.locator('article figure.manual-flowchart').count(), 2);
           }
         } finally { await page.context().close(); }
       }
@@ -246,44 +248,88 @@ async function verifyPublicPages() {
 }
 
 async function verifyAccessFailure() {
-  for (const width of [320, 1440]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
-    try {
-      await page.route('**/v1/management/me', (route) => route.abort(), { times: 1 });
-      await page.goto(fixture.origin + '/account');
-      await page.getByRole('heading', { level: 1, name: '暂时无法访问' }).waitFor();
-      const alert = page.getByRole('alert').filter({ hasText: '暂时无法连接服务，请稍后再试。' });
-      const retry = alert.getByRole('button', { name: '重试', exact: true });
-      await retry.waitFor();
-      await page.evaluate(() => document.fonts.ready);
-      const [panel, icon, action] = await Promise.all([
-        alert.boundingBox(), alert.locator('.MuiAlert-icon').boundingBox(), retry.boundingBox(),
-      ]);
-      assert(panel && icon && action, `access error elements missing at ${width}px`);
-      assert(Math.abs(icon.y + icon.height / 2 - action.y - action.height / 2) <= 1,
-        `access error icon and retry are vertically misaligned at ${width}px`);
-      assert(Math.abs(panel.x + panel.width - action.x - action.width - 8) <= 1,
-        `access error retry is misaligned at ${width}px`);
-      await retry.press('Enter');
-      await page.getByRole('heading', { level: 1, name: '请先登录' }).waitFor();
-    } finally { await page.context().close(); }
+  const cases = [
+    { width: 320, language: 'zh-CN', theme: 'light' }, { width: 320, language: 'en', theme: 'dark' },
+    { width: 1440, language: 'zh-CN', theme: 'dark' }, { width: 1440, language: 'en', theme: 'light' },
+  ];
+  for (const { width, language, theme } of cases) {
+    const english = language === 'en';
+    for (const kind of ['connection', 'dependency']) {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, locale: language, colorScheme: theme });
+      const requestId = '00000000-1111-2222-3333-444444444444';
+      try {
+        await page.addInitScript((locale) => localStorage.setItem('open-auth-locale', locale), language);
+        if (kind === 'connection') {
+          await page.route('**/v1/management/me', (route) => route.abort(), { times: 1 });
+        } else {
+          await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.origin });
+          await page.route('**/v1/management/me', (route) => route.fulfill({
+            status: 503, json: { error: { code: 'DEPENDENCY_UNAVAILABLE' }, request_id: requestId },
+          }), { times: 1 });
+        }
+        await page.goto(fixture.origin + '/account');
+        await page.getByRole('heading', { level: 1, name: english ? 'Access unavailable' : '暂时无法访问' }).waitFor();
+        const messageText = kind === 'connection'
+          ? (english ? 'Unable to connect. Try again later.' : '暂时无法连接服务，请稍后再试。')
+          : (english ? 'Service unavailable. Try again later.' : '服务暂时不可用，请稍后重试。');
+        const main = page.getByRole('main');
+        const alert = main.getByRole('alert').filter({ hasText: messageText });
+        const retry = main.getByRole('button', { name: english ? 'Retry' : '重试', exact: true });
+        await retry.waitFor();
+        assert.equal(await alert.getByRole('button').count(), 0, 'access message contains an action');
+        if (kind === 'dependency') {
+          await main.getByText(requestId, { exact: true }).waitFor();
+          assert.equal(await alert.getByText(requestId, { exact: true }).count(), 0, 'request ID must be outside the error alert');
+          await main.getByRole('button', { name: english ? 'Copy request ID' : '复制请求编号' }).press('Enter');
+          await main.getByText(english ? 'Copied' : '已复制', { exact: true }).waitFor();
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), requestId);
+        }
+        await page.evaluate(() => document.fonts.ready);
+        const [panel, icon, message, action] = await Promise.all([
+          alert.boundingBox(), alert.locator('.MuiAlert-icon').boundingBox(),
+          alert.locator('.MuiAlert-message').boundingBox(), retry.boundingBox(),
+        ]);
+        assert(panel && icon && message && action, `access error elements missing at ${width}px`);
+        assert(action.y >= panel.y + panel.height + 4, `retry is not separated from alert at ${width}px`);
+        assert(Math.abs(panel.x - action.x) <= 1 && Math.abs(panel.width - action.width) <= 1,
+          `retry is not full-width inside the card at ${width}px`);
+        assert(message.width > 120, `access error message is cramped at ${width}px`);
+        if (kind === 'dependency') {
+          const id = await main.getByText(requestId, { exact: true }).boundingBox();
+          assert(id && id.y >= panel.y + panel.height && id.y + id.height <= action.y,
+            `request ID is not independently positioned between alert and retry at ${width}px`);
+        }
+        assert(await main.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+          `access error overflows at ${width}px`);
+        if (evidence) await page.screenshot({ path: join(evidence, `p11-access-${kind}-${width}-${language}-${theme}.png`), animations: 'disabled' });
+        await retry.press('Enter');
+        await page.getByRole('heading', { level: 1, name: english ? 'Sign in first' : '请先登录' }).waitFor();
+      } finally { await page.context().close(); }
+    }
   }
 }
 
 async function verifyNotFound() {
-  for (const [width, path] of [[320, '/this-page-does-not-exist'], [1440, '/orgs/not-an-id']]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+  for (const [width, path, language, theme] of [
+    [320, '/this-page-does-not-exist', 'zh-CN', 'light'], [320, '/orgs/not-an-id', 'en', 'dark'],
+    [1440, '/orgs/not-an-id', 'zh-CN', 'dark'], [1440, '/this-page-does-not-exist', 'en', 'light'],
+  ]) {
+    const english = language === 'en';
+    const title = english ? 'Page not found' : '未找到页面';
+    const page = await browser.newPage({ viewport: { width, height: 900 }, locale: language, colorScheme: theme });
     try {
+      await page.addInitScript((locale) => localStorage.setItem('open-auth-locale', locale), language);
       await page.route('**/v1/management/me', (route) => route.abort());
       const response = await page.goto(fixture.origin + path);
       assert.equal(response.status(), 404);
       assert.equal(new URL(page.url()).pathname, path);
-      const heading = page.getByRole('heading', { level: 1, name: '404 · 页面不存在' });
+      const heading = page.getByRole('heading', { level: 1, name: title, exact: true });
       await heading.waitFor();
-      await page.waitForFunction(() => document.title === '404 · 页面不存在 · OpenAuth');
+      await page.waitForFunction((expected) => document.title === expected + ' · OpenAuth', title);
       assert.equal((await page.reload()).status(), 404);
       await heading.waitFor();
-      await page.getByRole('link', { name: '返回平台概览', exact: true }).click();
+      if (evidence) await page.screenshot({ path: join(evidence, `p11-not-found-${width}-${language}-${theme}.png`), animations: 'disabled' });
+      await page.getByRole('main').getByRole('link', { name: english ? 'Platform overview' : '返回平台概览', exact: true }).click();
       await page.waitForURL(fixture.origin + '/');
       await page.getByRole('main').getByRole('heading', { level: 1 }).waitFor();
     } finally { await page.context().close(); }
@@ -406,16 +452,25 @@ async function verifyMatrix() {
         });
         assert.equal(zoom, 2);
         const page = await context.newPage();
-        await context.addCookies(storage.get('member').cookies);
         for (const width of [640, 1440]) {
           await page.setViewportSize({ width, height: 900 });
+          await context.clearCookies();
+          await context.addCookies(storage.get('member').cookies);
           const paths = baseline ? [['member', '/account']] : [
             ['member', '/account'], ['profile', '/account?view=profile'], ['applications', '/account/applications'],
-            ['messages', '/account/messages'], ['audit', '/account/audit'], ['manual', '/manual'], ['overview', '/'],
+            ['messages', '/account/messages'], ['audit', '/account/audit'], ['personnel-self', '/account?view=personnel'],
+            ['manual', '/manual'], ['overview', '/'],
           ];
           for (const [label, path] of paths) {
             await page.goto(fixture.origin + path);
             await inspect(page, label, width, theme, undefined, zoom);
+          }
+          if (!baseline) {
+            await context.clearCookies();
+            await context.addCookies(storage.get('manager').cookies);
+            await page.goto(fixture.origin + '/orgs/personnel');
+            await page.getByRole('heading', { name: '人员与核验状态', exact: true }).waitFor();
+            await inspect(page, 'personnel-workspace', width, theme, undefined, zoom);
           }
         }
       } finally {

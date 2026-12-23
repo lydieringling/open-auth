@@ -24,7 +24,7 @@ import (
 	"open-auth/internal/engine"
 )
 
-const schemaBaseline = 16
+const schemaBaseline = 18
 
 type dependencies struct {
 	db           *sql.DB
@@ -199,11 +199,12 @@ func (d *dependencies) monitor(ctx context.Context) {
 }
 
 func (d *dependencies) checkAvatars(ctx context.Context) error {
-	const collection = "avatar_blob"
-	filter := bson.D{{Key: "name", Value: collection}, {Key: "type", Value: "collection"}}
-	names, err := d.avatarDB.ListCollectionNames(ctx, filter, options.ListCollections().SetAuthorizedCollections(true))
-	if err != nil || len(names) != 1 || names[0] != collection {
-		return errors.New("MongoDB avatar collection is unavailable")
+	for _, collection := range []string{"avatar_blob", "personnel_blob"} {
+		filter := bson.D{{Key: "name", Value: collection}, {Key: "type", Value: "collection"}}
+		names, err := d.avatarDB.ListCollectionNames(ctx, filter, options.ListCollections().SetAuthorizedCollections(true))
+		if err != nil || len(names) != 1 || names[0] != collection {
+			return errors.New("MongoDB " + collection + " collection is unavailable")
+		}
 	}
 	return nil
 }
@@ -215,6 +216,9 @@ func (d *dependencies) reapAvatars(ctx context.Context) {
 	for ctx.Err() == nil {
 		work, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := avatars.Reap(work, d.db)
+		if err == nil {
+			err = avatars.ReapDocuments(work, d.db)
+		}
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("avatar cleanup deferred", "result", "AVATAR_CLEANUP_FAILED")

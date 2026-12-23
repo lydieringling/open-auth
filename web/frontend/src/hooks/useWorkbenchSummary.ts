@@ -3,7 +3,7 @@ import { get, workbenchChangedEvent } from '../api/client';
 import { useDashboardIdentity } from '../router/session';
 
 type SummaryScope = 'personal' | 'organization' | 'system';
-type Count = 'requests_pending' | 'approvals_actionable' | 'activations_actionable' | 'members_direct'
+type Count = 'personnel_actionable' | 'requests_pending' | 'approvals_actionable' | 'activations_actionable' | 'members_direct'
   | 'children_organizations' | 'duties_active' | 'organizations_active' | 'accounts_active'
   | 'registrations_active' | 'pending_base_invitations';
 

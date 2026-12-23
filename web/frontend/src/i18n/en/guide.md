@@ -1,4 +1,6 @@
-# OpenAuth v2 integration guide
+# OpenAuth integration guide (v2 / v3)
+
+Sign-in, admission and session controls use v2. Subject display data, organization directory access and the independent data streams use v3. Confirm the session policy of the registration before implementing an integration.
 
 ## Sign-in and account binding
 
@@ -14,7 +16,7 @@ Register the HTTPS launch URL that starts OIDC. Receive `open_auth_launch` there
 
 ## Special accounts and identity checks
 
-Classify people by actual duties. A maintenance account that approves orders is a business user. Apply the local sign-in rules in the manual, including to emergency accounts. Never substitute machine credentials for user proof. Cross-base users have no standard directory entry. Complete mapping requires an authoritative match. Review or reject unknown account types if your policy depends on them.
+Classify people by actual duties. A maintenance account that approves orders is a business user. Apply the local sign-in rules in the manual, including to emergency accounts. Never substitute machine credentials for user proof. Group account holders have no standard directory entry. Complete mapping requires an authoritative match. Review or reject unknown account types if your policy depends on them.
 
 ## Optional directory access
 
@@ -22,39 +24,21 @@ Request only the roots and fields you need. Use lookup for known people and mirr
 
 ## Optional display data
 
-Enable selected fields in Integration settings. Query the admitted subject using the application credential. Render names and employee numbers as text. Treat the latter as unverified and preserve leading zeros. Decode thumbnails as JPEG and use a fallback when absent or invalid. Remove stale data on loss of access. Test independent revocation of each field.
+Platform profile data is optional display information available to both session policies. Display name, avatar thumbnail and account time zone have independent grants. Use `iss + sub` for identity linking and the appropriate admission and local permission checks for access decisions.
 
-## Optional time zone
+1. Ask the system administrator to select the display fields needed under Integration settings. Directory mirror display names have a separate grant for personnel provisioning.
+2. Take `sub` from a successful admission. From the business backend, use the current registration's application credential to call `GET /v3/application/subjects/{sub}`. Keep the credential on the backend.
+3. Render `display_name` as text, falling back to the application's own name. Decode `avatar_thumbnail` as JPEG and use the default avatar if unavailable or invalid. Use `time_zone` for the user's preferred display of instants, falling back to the application default. Exchange instants in UTC and preserve the agreed business time zone for day boundaries.
+4. Use the latest successful response to update each display field and verify its fallback behavior when missing. See [Display data](/v2/public/integration/protocol.md#display-data).
 
-Read `time_zone` when needed. Fall back to the application default when omitted. Exchange instants in UTC and retain the agreed business time zone for day boundaries.
+## [Refresh and clean up display data](#optional-time-zone)
+
+For on-demand queries, read the subject again when a fresh value is needed. To maintain a local projection, request a `platform_profile` subscription separately and follow [Member sharing and subscriptions](/v2/public/integration/protocol.md#member-sharing-and-subscriptions) for rereading and acknowledging changes. The subscription is a subset of read grants, with `display_name`, `avatar` and `time_zone` for the respective fields.
+
+Test withdrawal of each individual grant, including omitted response fields, narrowed subscription coverage and cleanup of old projections. Test changes to the display name, avatar replacement and removal, time zone changes and their fallback behavior. Admission rules continue to govern current eligibility.
 
 ## Member event consumer example
 
-Follow the protocol to initialize the baseline. Load saved progress on each iteration. The store atomically checks the epoch, replaces the subject or membership, and records the sequence. Delete null memberships. Watermarks only advance progress. Do not acknowledge failures.
+Check the available versions on `GET /v2/application/status`. For a registration with a complete mirror, check `GET /v3/application/streams/personnel/status`. To look up a verified hire date, POST `{"person_id":"00000000-0000-4000-8000-000000000001"}` to the same stream’s `/read` endpoint. Use `personnel.fields.employment_start.value` only when its state is `verified`.
 
-```js
-// post(path, body) calls /v2/application/members/ and rejects non-2xx.
-const cursor = { stream_epoch: saved.epoch }
-const page = await post("pull", cursor)
-let seq = BigInt(page.acked_seq)
-for (const e of page.events ?? []) {
-  if (BigInt(e.seq) !== seq + 1n) throw Error("gap")
-  if (BigInt(e.seq) > BigInt(saved.seq)) {
-    let value
-    switch (e.type) {
-      case "profile_changed":
-      case "profile_refresh":
-        value = await readSubject(e.sub, { "X-Member-Epoch": saved.epoch })
-        break
-      case "membership_changed":
-        value = (await post("history", { ...cursor, membership_id: e.membership_id })).memberships?.[0] ?? null
-        break
-      case "watermark": break
-      default: throw Error("unknown event")
-    }
-    await store.replaceAndCheckpoint(saved.epoch, e, value)
-  }
-  seq++
-}
-if (seq > BigInt(page.acked_seq)) await post("ack", { ...cursor, ack_seq: String(seq) })
-```
+Subscriptions require separate grants. Start a baseline, page through the authorized keys and read each with the returned epoch and authorization version. Pull and commit consecutive changes before acknowledging. Check readiness, revocation, scope and freshness before using the projection. Keep separate progress for every stream.

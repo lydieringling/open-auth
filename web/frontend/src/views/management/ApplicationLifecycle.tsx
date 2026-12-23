@@ -3,13 +3,14 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import Divider from '@mui/material/Divider';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { autonomousCredentialMaxTtl, type Application, type Delivery, type Result } from '../../api/management';
+import { autonomousCredentialMaxTtl, type Application, type Delivery, type Result, type StreamPolicy } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
 import { RecordFields } from '../../components/common/RecordPage';
 import OperationResult from '../../components/common/OperationResult';
@@ -20,9 +21,12 @@ import { option, NoteField } from '../../components/forms/managementFields';
 import Section from '../../components/common/Section';
 import type { useResource } from '../../hooks/useResource';
 import DateTimeField from '../../components/forms/DateTimeField';
+import SerializedDateTimeField from '../../components/forms/SerializedDateTimeField';
 import { resolveLocalTime, type LocalTime } from '../../time/calendar';
 import { useAccountTime } from '../../time/useAccountTime';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
+import { PersonnelPolicy, buildPolicy } from './PersonnelPolicy';
+import SharingOrganizations, { policySelection, selectionFields, useSharingTree, type SharingTreeQuery } from './SharingOrganizations';
 
 type Action = 'configure' | 'pause' | 'resume' | 'schedule_close' | 'cancel_close' | 'reissue_application' | 'reissue_oidc' | 'close';
 
@@ -39,8 +43,9 @@ export default function ApplicationLifecycle({ application, section, delivery, o
   const [closeInput, setCloseInput] = useState<LocalTime>({ value: '' });
   const [result, setResult] = useState<Result>();
   const root = '/management/registrations/' + application.id;
-  const sharing = application.member_sharing;
+  const sharing = application.streams?.membership_history;
   const autonomous = application.session_policy === 'autonomous';
+  const tree = useSharingTree(application.base_id, application.id, undefined, section === 'settings' && !autonomous);
   const available: Action[] = [
     application.state === 'paused' ? 'resume' : 'pause',
     delivery.data?.close_at ? 'cancel_close' : 'schedule_close', 'reissue_application', 'reissue_oidc', 'close',
@@ -119,17 +124,9 @@ export default function ApplicationLifecycle({ application, section, delivery, o
               ...(current === 'configure' ? {
                 name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')),
                 sync_display_name: data.has('names'), sync_time_zone: data.has('time_zone'),
-                ...(application.sync_employee_number !== undefined && { sync_employee_number: data.has('employee_number') }),
                 ...(application.sync_avatar !== undefined && { sync_avatar: data.has('avatar') }),
-                member_sharing: {
-                  profile_events: data.has('profile_events'),
-                  ...(!autonomous && {
-                    history_events: data.has('history_events'),
-                    history_org_ids: text(data, 'history_org_ids').split(/[\s,，]+/).filter(Boolean),
-                    history_from: text(data, 'history_from').trim() || undefined,
-                    history_until: text(data, 'history_until').trim() || undefined,
-                  }),
-                },
+                streams: streamSettings(data, autonomous),
+                ...(!autonomous && tree.data && { sharing_tree_version: tree.data.revision }),
                 launch_uri: text(data, 'launch').trim() || null,
                 ...(application.state === 'paused' ? { redirect_uri: text(data, 'redirect') } : {}),
               } : {}),
@@ -146,27 +143,15 @@ export default function ApplicationLifecycle({ application, section, delivery, o
                   helperText={application.state !== 'paused' ? t('applications.lifecycle.pauseToEdit') : undefined} />
                 <Field label={t('applications.fields.launchUri')} name="launch" type="url" defaultValue={application.launch_uri}
                   helperText={t('applications.fields.launchHint')} slotProps={{ htmlInput: { maxLength: 2048 } }} />
-                <FormControlLabel control={<Checkbox name="names" defaultChecked={application.sync_display_name} />}
-                  label={t('applications.lifecycle.syncNames')} />
-                {application.sync_avatar !== undefined && <FormControlLabel control={<Checkbox name="avatar" defaultChecked={application.sync_avatar} />}
-                  label={t('applications.lifecycle.syncAvatars')} />}
-                {application.sync_employee_number !== undefined && <FormControlLabel control={<Checkbox name="employee_number" defaultChecked={application.sync_employee_number} />}
-                  label={t('applications.lifecycle.syncEmployee')} />}
-                <FormControlLabel control={<Checkbox name="time_zone"  defaultChecked={application.sync_time_zone} />}
-                  label={t('applications.lifecycle.syncTimeZones')} />
-                <FormControlLabel control={<Checkbox name="profile_events" defaultChecked={sharing?.profile_events ?? false} />}
-                  label={t('applications.lifecycle.profileEvents')} />
+                <Divider />
+                <ProfileSharing application={application} />
                 {!autonomous && <>
-                  <Field name="history_org_ids" multiline label={t('applications.lifecycle.historyOrgs')}
-                    helperText={t('applications.lifecycle.historyHint')} defaultValue={sharing?.history_org_ids.join(', ') ?? ''} />
-                  <Field name="history_from" label={t('applications.lifecycle.historyFrom')}
-                    placeholder="2026-01-01T00:00:00+08:00" defaultValue={sharing?.history_from ?? ''} />
-                  <Field name="history_until" label={t('applications.lifecycle.historyUntil')}
-                    placeholder="2027-01-01T00:00:00+08:00" defaultValue={sharing?.history_until ?? ''} />
-                  <FormControlLabel control={<Checkbox name="history_events" defaultChecked={sharing?.history_events ?? false} />}
-                    label={t('applications.lifecycle.historyEvents')} />
+                  <Divider />
+                  <MembershipHistorySharing value={sharing} tree={tree} />
+                  <Divider />
+                  <PersonnelPolicy application={application} value={application.streams?.personnel} tree={tree} />
                 </>}
-                <Alert severity="info">{t('applications.lifecycle.sharingHint')}</Alert>
+                <Alert severity="info">{t('sharing.changeHint')}</Alert>
               </>
             )}
             {current === 'schedule_close' && <DateTimeField label={t('applications.lifecycle.closeAt')} name="close_at"
@@ -178,4 +163,72 @@ export default function ApplicationLifecycle({ application, section, delivery, o
       {result && <OperationResult result={result} onClose={() => setResult(undefined)} />}
     </Stack>
   );
+}
+
+const profileFields = [
+  { key: 'display_name', input: 'names', label: 'syncNames' },
+  { key: 'avatar', input: 'avatar', label: 'syncAvatars' },
+  { key: 'time_zone', input: 'time_zone', label: 'syncTimeZones' },
+] as const;
+
+function ProfileSharing({ application }: { application: Application }) {
+  const { t } = useTranslation('management');
+  const [read, setRead] = useState<string[]>([
+    ...(application.sync_display_name ? ['display_name'] : []),
+    ...(application.sync_avatar ? ['avatar'] : []),
+    ...(application.sync_time_zone ? ['time_zone'] : []),
+  ]);
+  const [subscribe, setSubscribe] = useState(application.streams?.platform_profile?.subscribe ?? []);
+  const available = profileFields.filter((field) => field.key !== 'avatar' || application.sync_avatar !== undefined);
+  return <Stack spacing={1}>
+    <Typography component="h3" variant="subtitle1">{t('sharing.profile.title')}</Typography>
+    <Typography variant="body2" color="text.secondary">{t('sharing.profile.hint')}</Typography>
+    {available.map(({ key, input, label }) => {
+      const reading = read.includes(key);
+      return <Stack key={key} spacing={0.25} sx={{ borderBottom: 1, borderColor: 'divider', pb: 0.75 }}>
+        <FormControlLabel control={<Checkbox name={input} checked={reading} onChange={(event) => {
+          const checked = event.target.checked;
+          setRead((current) => checked ? [...current, key] : current.filter((field) => field !== key));
+          if (!checked) setSubscribe((current) => current.filter((field) => field !== key));
+        }} />} label={t(`applications.lifecycle.${label}`)} />
+        <FormControlLabel sx={{ ml: 2 }} control={<Checkbox name={'subscribe_' + key} disabled={!reading}
+          checked={reading && subscribe.includes(key)} onChange={(event) => setSubscribe((current) =>
+            event.target.checked ? [...current, key] : current.filter((field) => field !== key))} />}
+          label={t('sharing.subscribeField', { field: t(`sharing.profile.fields.${key}`) })} />
+      </Stack>;
+    })}
+  </Stack>;
+}
+
+function MembershipHistorySharing({ value, tree }: { value?: StreamPolicy; tree: SharingTreeQuery }) {
+  const { t } = useTranslation('management');
+  const [orgs, setOrgs] = useState(() => policySelection(value, true));
+  const [historyStart, setHistoryStart] = useState(value?.from);
+  const enabled = orgs.ids.length > 0;
+  return <Stack spacing={1.5}>
+    <Typography component="h3" variant="subtitle1">{t('sharing.historyTitle')}</Typography>
+    <SharingOrganizations name="membership_history" label={t('applications.lifecycle.historyOrgs')} query={tree}
+      value={orgs} onChange={setOrgs} history borderlessExpand previous={policySelection(value, true)} />
+    {enabled && <>
+      <SerializedDateTimeField name="history_from" label={t('sharing.historyFrom')} initial={value?.from} required onResolved={setHistoryStart} />
+      <SerializedDateTimeField name="history_until" label={t('sharing.historyUntil')} initial={value?.until} after={historyStart} />
+      <FormControlLabel control={<Checkbox name="history_events" defaultChecked={Boolean(value?.subscribe?.length)} />}
+        label={t('applications.lifecycle.historyEvents')} />
+    </>}
+  </Stack>;
+}
+
+function streamSettings(data: FormData, autonomous: boolean) {
+  const read = [data.has('names') && 'display_name', data.has('avatar') && 'avatar', data.has('time_zone') && 'time_zone'].filter(Boolean);
+  const history = selectionFields(data, 'membership_history', true);
+  return {
+    platform_profile: read.length ? { read, subscribe: read.filter(k => data.has('subscribe_' + k)) } : {},
+    ...(!autonomous && {
+      membership_history: history.history_org_ids?.length || history.history_org_root_ids?.length ? {
+        read: ['membership'], subscribe: data.has('history_events') ? ['membership'] : [],
+        ...history, from: text(data, 'history_from').trim(), until: text(data, 'history_until').trim() || undefined,
+      } : {},
+      ...(data.has('hr_change') && { personnel: buildPolicy(data) }),
+    }),
+  };
 }

@@ -18,7 +18,8 @@ function findMatches(article: HTMLElement, term: string) {
   const blocks = new Map<Element, Text[]>();
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
-    const block = node.parentElement?.closest('h2,h3,p,li,td,th,pre');
+    if (node.parentElement?.closest('[aria-hidden="true"]')) continue;
+    const block = node.parentElement?.closest('h2,h3,p,li,td,th,pre,figcaption');
     if (!block || !node.length) continue;
     if (!blocks.has(block)) blocks.set(block, []);
     blocks.get(block)!.push(node);

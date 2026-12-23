@@ -12,6 +12,7 @@ import (
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/authenticator/operation"
+	"open-auth/internal/authenticator/personnel"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
 )
@@ -182,21 +183,15 @@ func Membership(ctx context.Context, tx *sql.Tx, id uuid.UUID) (account, org uui
 	return
 }
 
-func EndPosition(ctx context.Context, tx *sql.Tx, id uuid.UUID, change MembershipChange) error {
-	_, err := tx.ExecContext(ctx, `UPDATE position_assignment SET valid_until=?,end_recorded_at=UTC_TIMESTAMP(6),
-		end_actor_id=?,end_operation_id=?,end_source=?,end_reason=?,version=version+1 WHERE membership_id=? AND live_slot=1`,
-		change.At, change.Actor[:], change.Operation[:], change.Source, change.Reason, id[:])
-	return err
-}
-
 func EndMembership(ctx context.Context, tx *sql.Tx, id uuid.UUID, change MembershipChange) error {
-	if _, err := tx.ExecContext(ctx, "UPDATE membership SET ended_at=?,position_version=position_version+1 WHERE id=? AND live_slot=1", change.At, id[:]); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE membership SET ended_at=? WHERE id=? AND live_slot=1", change.At, id[:]); err != nil {
+		return err
+	}
+
+	if err := personnel.EndMembership(ctx, tx, id, change.Operation, change.Actor, change.At); err != nil {
 		return err
 	}
 	if err := RecordMembership(ctx, tx, id, change); err != nil {
-		return err
-	}
-	if err := EndPosition(ctx, tx, id, change); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE grant_source SET ended_at=? WHERE membership_id=? AND ended_at IS NULL", change.At, id[:])

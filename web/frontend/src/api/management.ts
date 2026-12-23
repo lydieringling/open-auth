@@ -22,8 +22,8 @@ export type AccountKind = 'standard' | 'cross_base';
 export interface Member extends Person {
   avatar_thumbnail?: string;
   membership_id: string; kind?: AccountKind; login_alias?: string; phone?: string; email?: string;
-  in_roster: boolean; position_name?: string;
-  hire_date: string | null; hire_date_exempt: boolean;
+  in_roster: boolean;
+
 }
 export interface MemberDetail extends Member { base_id: string; can_manage: boolean; activation_channel?: 'email' | 'in_person' }
 export interface PendingActivation extends Person {
@@ -39,13 +39,9 @@ export interface MembershipRevision {
   version: string; valid_from: string; valid_until?: string; recorded_at: string;
   actor_id?: string; operation_id?: string; source: 'baseline' | 'account' | 'administrative' | 'approval' | 'correction' | 'backfill'; reason: string;
 }
-export interface PositionHistory {
-  id: string; position_id: string; code: string; name: string; assigned_name: string; enabled: boolean; version: string;
-  valid_from: string; valid_until?: string; recorded_at: string; actor_id: string; reason: string; end_reason?: string;
-}
 export interface RosterRelationship {
-  id: string; organization_id: string; organization: string; current: boolean; position_version: string;
-  revisions: MembershipRevision[]; positions: PositionHistory[];
+  id: string; organization_id: string; organization: string; current: boolean;
+  revisions: MembershipRevision[];
 }
 export interface Approval {
   avatar_thumbnail?: string;
@@ -73,11 +69,8 @@ export interface Application {
   version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
   launch_uri?: string;
   session_policy: SessionPolicy;
-  member_sharing?: {
-    profile_events: boolean; history_events: boolean; history_org_ids: string[];
-    history_from?: string; history_until?: string;
-  };
-  sync_display_name: boolean; sync_avatar?: boolean; sync_time_zone: boolean; sync_employee_number?: boolean; credential_version: string; oidc_secret_version: string;
+  streams?: Record<string, StreamPolicy>;
+  sync_display_name: boolean; sync_avatar?: boolean; sync_time_zone: boolean; credential_version: string; oidc_secret_version: string;
 }
 export interface Source {
   id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string;
@@ -102,7 +95,7 @@ export interface Result {
   };
 }
 
-export interface Profile { employee_number?: string | null; previous_login_at?: string | null; display_name: string; phone: string | null; has_avatar: boolean; version: string; time_zone: string; hire_date: string | null }
+export interface Profile { previous_login_at?: string | null; display_name: string; phone: string | null; has_avatar: boolean; version: string; time_zone: string }
 export interface Delivery {
   state: string; credential_expires_at?: string; close_at?: string; stream_epoch: string;
   session_policy: SessionPolicy;
@@ -116,7 +109,7 @@ export type MappingMode = typeof mappingModes[number];
 export interface ApplicationDirectoryPolicy {
   mapping_mode: MappingMode | 'legacy'; permission: 'none' | 'mirror' | 'lookup'; local_accounts: 'disabled' | 'maintenance' | 'unmapped' | 'all';
   scope_version: string; epoch: string; ready: boolean; root_ids: string[]; include_duties: boolean;
-  include_positions: boolean; include_hire_date: boolean; mapping_ready: boolean;
+  include_display_name: boolean; mapping_ready: boolean;
   snapshot_watermark?: string; source_ack: string; source_pending: string; acked_seq: string; delivered_seq: string;
   lag_seconds: number; last_ack_at?: string;
 }
@@ -130,4 +123,10 @@ export interface AuditEntry {
 export function scoped(resource: string, organization: string, extra?: Record<string, string>) {
   const query = new URLSearchParams({ acting_org_id: organization, ...extra });
   return '/management/' + resource + '?' + query;
+}
+
+export interface StreamPolicy {
+  read: string[]; subscribe: string[]; org_ids?: string[]; history_org_ids?: string[];
+  org_root_ids?: string[]; history_org_root_ids?: string[];
+  from?: string; until?: string; purpose?: string; expires_at?: string;
 }

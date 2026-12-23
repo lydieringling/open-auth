@@ -2,7 +2,9 @@ package webui
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -19,21 +21,37 @@ const memberActions = "removeMember|assign|status|renameAccount|activate|reset|c
 var auditQuery = map[string]string{"operation": "id", "task": "id", "tab": "personal", "record": "id"}
 var approvalQuery = map[string]string{"kind": "register|join|transfer|assign_child|leave|resign|bootstrap", "state": "actionable|all|pending|approved|rejected|withdrawn|expired|invalid"}
 var activationQuery = map[string]string{"state": "all|needs_action|mail_pending|awaiting_recipient"}
+var personnelRoleQuery = map[string]string{"role": "id", "version": "version"}
 
 // Keep the page entry and the post-login destinations on the same route table.
 // Public pages and credential actions do not need a post-login destination.
 var consolePages = []pageRoute{
-	{"/account", map[string]string{"view": "profile|security", "section": "messages|audit", "message": "id", "record": "id", "unread": "true"}},
+	{"/account", map[string]string{"view": "profile|security|personnel", "section": "messages|audit", "message": "id", "record": "id", "unread": "true"}},
 	{"/account/audit", map[string]string{"record": "id"}},
 	{"/account/requests", map[string]string{"action": "create"}},
 	{"/account/requests/{requestId}", map[string]string{"decision": "accept|withdraw"}},
-	{"/account/messages", map[string]string{"kind": "approval|invitation|result|member_change", "unread": "true"}},
+	{"/account/messages", map[string]string{"kind": "approval|invitation|result|member_change|personnel", "unread": "true"}},
 	{"/account/messages/{messageId}", nil},
 	{"/account/organizations", nil},
 	{"/account/organizations/{orgId}", nil},
 	{"/account/organizations/{orgId}/members", nil},
 	{"/account/applications", map[string]string{"notice": "restricted"}},
 	{"/orgs", nil},
+	{"/orgs/personnel", map[string]string{"role": "id", "version": "version", "tab": "people|requests|tasks|grants|confirmation|audit"}},
+	{"/orgs/personnel/people/{personId}", map[string]string{"role": "id", "version": "version", "as_of": "utc_instant"}},
+	{"/orgs/personnel/people/{personId}/history", map[string]string{"role": "id", "version": "version", "as_of": "utc_instant", "revision": "version"}},
+	{"/orgs/personnel/people/{personId}/change", personnelRoleQuery},
+	{"/orgs/personnel/people/{personId}/position", personnelRoleQuery},
+	{"/orgs/personnel/requests/{requestId}", personnelRoleQuery},
+	{"/orgs/personnel/requests/{requestId}/withdraw", personnelRoleQuery},
+	{"/orgs/personnel/requests/{requestId}/cancel", personnelRoleQuery},
+	{"/orgs/personnel/tasks/{requestId}", personnelRoleQuery},
+	{"/orgs/personnel/tasks/{requestId}/review", personnelRoleQuery},
+	{"/orgs/personnel/grants/issue", personnelRoleQuery},
+	{"/orgs/personnel/grants/current", personnelRoleQuery},
+	{"/orgs/personnel/grants/{grantId}/revoke", personnelRoleQuery},
+	{"/orgs/personnel/grants/{grantId}/pause", personnelRoleQuery},
+	{"/orgs/personnel/confirmation", personnelRoleQuery},
 	{"/orgs/{actingOrgId}", map[string]string{"action": "rename|create"}},
 	{"/orgs/{actingOrgId}/children/{childOrgId}", map[string]string{"action": organizationActions + "|duty"}},
 	{"/orgs/{actingOrgId}/members", map[string]string{"action": "create|add"}},
@@ -73,7 +91,7 @@ func CrossBaseReturnPath(raw string) bool {
 	if err != nil {
 		return false
 	}
-	return path == "/account" && query.Get("view") != "security" || path == "/account/applications" || path == "/account/audit"
+	return path == "/account" && query.Get("view") != "security" && query.Get("view") != "personnel" || path == "/account/applications" || path == "/account/audit"
 }
 
 func ValidReturnPath(raw string) bool {
@@ -104,6 +122,10 @@ func ValidReturnPath(raw string) bool {
 			query.Has("record") && query.Get("section") != "audit") {
 			return false
 		}
+		if (target.Path == "/orgs/personnel" || strings.HasPrefix(target.Path, "/orgs/personnel/")) &&
+			(query.Has("version") && !query.Has("role") || query.Get("role") == uuid.Nil.String()) {
+			return false
+		}
 		return true
 	}
 	return false
@@ -132,9 +154,17 @@ func matchPage(pattern string, path []string) bool {
 }
 
 func validPageValue(rule, value string) bool {
-	if rule == "id" {
+	switch rule {
+	case "id":
 		id, err := uuid.Parse(value)
 		return err == nil && strings.EqualFold(id.String(), value)
+	case "version":
+		version, err := strconv.ParseUint(value, 10, 64)
+		return err == nil && version > 0 && strconv.FormatUint(version, 10) == value
+	case "utc_instant":
+		const layout = "2006-01-02T15:04:05.000Z"
+		instant, err := time.Parse(layout, value)
+		return err == nil && instant.Format(layout) == value
 	}
 	for option := range strings.SplitSeq(rule, "|") {
 		if option == value {

@@ -207,8 +207,7 @@ try {
   await history.getByLabel('核对业务日期').fill('2026-02-01');
   await button(history, '查询关系').click();
   await history.getByRole('heading', { name: 'P07 browser former department · 历史关系' }).waitFor();
-  await history.getByText('历史样板职位', { exact: true }).waitFor();
-  await history.getByText('P07-HISTORY · 历史样板职位', { exact: true }).waitFor();
+  assert.equal(await history.getByText(/历史样板职位/).count(), 0);
 
   const base = '/system/organizations/' + fixture.Base;
   await visit(desktop, base, 'M3 base');
@@ -234,20 +233,7 @@ try {
   const org = '/system/organizations/' + fixture.Organization;
   const person = org + '/members/' + fixture.Subject;
   await visit(desktop, person, 'P07 browser roster person');
-  async function assignPosition(optionName, currentName) {
-    await button(desktop, '设置职位标签').click();
-    await desktop.getByRole('combobox', { name: '职位标签' }).click();
-    await desktop.getByRole('option', { name: optionName }).click();
-    await desktop.locator('textarea[name=reason]').fill('P07 browser assignment');
-    const saved = desktop.waitForResponse((response) => /\/memberships\/[^/]+\/position$/.test(response.url()) &&
-      response.request().method() === 'POST');
-    await button(desktop, '保存职位标签').click();
-    assert.equal((await saved).status(), 200);
-    await desktop.getByRole('combobox', { name: '职位标签' }).waitFor({ state: 'detached' });
-    await desktop.getByText(currentName, { exact: true }).waitFor();
-  }
-  await assignPosition(/P07-UI/, '已更名样板职位');
-  await assignPosition(/P07-SECOND/, '第二个样板职位');
+  assert.equal(await button(desktop,"设置职位标签").count(),0);
   await visit(desktop, base, 'M3 base');
   const searchPosition = dictionary.getByRole('searchbox');
   const second = dictionary.getByText(/P07-SECOND.*第二个样板职位/);
@@ -265,8 +251,7 @@ try {
   await second.locator('..').getByText('停用', { exact: true }).waitFor();
   await searchPosition.clear();
   await visit(desktop, person, 'P07 browser roster person');
-  await desktop.getByText('第二个样板职位', { exact: true }).waitFor();
-  await assignPosition('未标注', '未标注');
+  assert.equal(await desktop.getByText('第二个样板职位', { exact: true }).count(),0);
   await visit(desktop, org, 'P07 browser department');
   const visibility = desktop.getByRole('region', { name: '直属名单可见性' });
   await button(visibility, '编辑').click();

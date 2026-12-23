@@ -28,36 +28,12 @@ type MembershipRevision struct {
 	Reason     string     `json:"reason"`
 }
 
-type PositionHistory struct {
-	ID           uuid.UUID  `json:"id"`
-	Position     uuid.UUID  `json:"position_id"`
-	Code         string     `json:"code"`
-	Name         string     `json:"name"`
-	AssignedName string     `json:"assigned_name"`
-	Enabled      bool       `json:"enabled"`
-	ValidFrom    time.Time  `json:"valid_from"`
-	ValidUntil   *time.Time `json:"valid_until,omitempty"`
-	RecordedAt   time.Time  `json:"recorded_at"`
-	Actor        uuid.UUID  `json:"actor_id"`
-	Operation    uuid.UUID  `json:"operation_id"`
-	Source       string     `json:"source"`
-	Reason       string     `json:"reason"`
-	Version      uint64     `json:"version,string"`
-	EndRecorded  *time.Time `json:"end_recorded_at,omitempty"`
-	EndActor     *uuid.UUID `json:"end_actor_id,omitempty"`
-	EndOperation *uuid.UUID `json:"end_operation_id,omitempty"`
-	EndSource    string     `json:"end_source,omitempty"`
-	EndReason    string     `json:"end_reason,omitempty"`
-}
-
 type RosterRelationship struct {
-	ID              uuid.UUID            `json:"id"`
-	Organization    uuid.UUID            `json:"organization_id"`
-	Name            string               `json:"organization"`
-	Current         bool                 `json:"current"`
-	PositionVersion uint64               `json:"position_version,string"`
-	Revisions       []MembershipRevision `json:"revisions"`
-	Positions       []PositionHistory    `json:"positions"`
+	ID           uuid.UUID            `json:"id"`
+	Organization uuid.UUID            `json:"organization_id"`
+	Name         string               `json:"organization"`
+	Current      bool                 `json:"current"`
+	Revisions    []MembershipRevision `json:"revisions"`
 }
 
 func (p *Service) MembershipHistory(ctx context.Context, a session.Actor, org, member uuid.UUID, at *time.Time) ([]RosterRelationship, error) {
@@ -83,7 +59,7 @@ func (p *Service) MembershipHistory(ctx context.Context, a session.Actor, org, m
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.org_id,g.name,m.live_slot IS NOT NULL AND m.started_at<=UTC_TIMESTAMP(6),
-		m.position_version,v.version,v.valid_from,v.valid_until,v.recorded_at,v.actor_id,v.operation_id,v.source,v.reason
+		v.version,v.valid_from,v.valid_until,v.recorded_at,v.actor_id,v.operation_id,v.source,v.reason
 		FROM membership m JOIN organization g ON g.id=m.org_id JOIN membership_revision v ON v.membership_id=m.id
 		WHERE m.account_id=? AND (? IS NULL OR m.org_id=?) AND
 		(? IS NULL OR (m.started_at<=? AND (m.ended_at IS NULL OR m.ended_at>?)))
@@ -98,7 +74,7 @@ func (p *Service) MembershipHistory(ctx context.Context, a session.Actor, org, m
 	for rows.Next() {
 		var relation RosterRelationship
 		var revision MembershipRevision
-		if err := rows.Scan(&relation.ID, &relation.Organization, &relation.Name, &relation.Current, &relation.PositionVersion,
+		if err := rows.Scan(&relation.ID, &relation.Organization, &relation.Name, &relation.Current,
 			&revision.Version, &revision.ValidFrom, &revision.ValidUntil, &revision.RecordedAt, &revision.Actor,
 			&revision.Operation, &revision.Source, &revision.Reason); err != nil {
 			return nil, err
@@ -107,7 +83,7 @@ func (p *Service) MembershipHistory(ctx context.Context, a session.Actor, org, m
 		if !exists {
 			index = len(out)
 			byID[relation.ID] = index
-			relation.Positions = []PositionHistory{}
+
 			out = append(out, relation)
 		}
 		out[index].Revisions = append(out[index].Revisions, revision)
@@ -116,40 +92,11 @@ func (p *Service) MembershipHistory(ctx context.Context, a session.Actor, org, m
 		return nil, err
 	}
 	rows.Close()
-	if err := readPositionHistory(ctx, tx, org, member, at, out, byID); err != nil {
-		return nil, err
-	}
+
 	if err := dbx.AuditRead(ctx, tx, a.ID, org, member, uuid.Nil, "membership_history"); err != nil {
 		return nil, err
 	}
 	return out, tx.Commit()
-}
-
-func readPositionHistory(ctx context.Context, tx *sql.Tx, org, member uuid.UUID, at *time.Time, out []RosterRelationship, byID map[uuid.UUID]int) error {
-	rows, err := tx.QueryContext(ctx, `SELECT x.membership_id,x.id,x.position_id,e.code,e.name,x.assigned_name,e.enabled,
-		x.valid_from,x.valid_until,x.recorded_at,x.actor_id,x.operation_id,x.source,x.reason,x.version,
-		x.end_recorded_at,x.end_actor_id,x.end_operation_id,COALESCE(x.end_source,''),COALESCE(x.end_reason,'')
-		FROM position_assignment x JOIN position_entry e ON e.id=x.position_id JOIN membership m ON m.id=x.membership_id
-		WHERE m.account_id=? AND (? IS NULL OR m.org_id=?) AND
-		(? IS NULL OR (x.valid_from<=? AND (x.valid_until IS NULL OR x.valid_until>?)))
-		ORDER BY x.valid_from DESC,x.id`, member[:], dbx.NullableID(org), org[:], at, at, at)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uuid.UUID
-		var x PositionHistory
-		if err := rows.Scan(&id, &x.ID, &x.Position, &x.Code, &x.Name, &x.AssignedName, &x.Enabled,
-			&x.ValidFrom, &x.ValidUntil, &x.RecordedAt, &x.Actor, &x.Operation, &x.Source, &x.Reason, &x.Version,
-			&x.EndRecorded, &x.EndActor, &x.EndOperation, &x.EndSource, &x.EndReason); err != nil {
-			return err
-		}
-		if index, ok := byID[id]; ok {
-			out[index].Positions = append(out[index].Positions, x)
-		}
-	}
-	return rows.Err()
 }
 
 type MembershipHistoryWrite struct {
@@ -224,7 +171,7 @@ func (p *Service) CorrectMembership(ctx context.Context, a session.Actor, key st
 		var conflict bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM membership WHERE account_id=? AND org_id=? AND id<>?
 			AND (? IS NULL OR started_at<?) AND (ended_at IS NULL OR ended_at>?))
-			OR EXISTS(SELECT 1 FROM position_assignment WHERE membership_id=?
+			OR EXISTS(SELECT 1 FROM personnel_position WHERE membership_id=?
 			AND (valid_from<? OR (? IS NOT NULL AND (valid_until IS NULL OR valid_until>?))))`, in.Account[:], in.Org[:], id[:],
 			in.ValidUntil, in.ValidUntil, in.ValidFrom, id[:], in.ValidFrom, in.ValidUntil, in.ValidUntil).Scan(&conflict); err != nil {
 			return operation.Result{}, err

@@ -140,15 +140,12 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 type Member struct {
 	Person
 	AvatarPreview
-	HireDate       *string   `json:"hire_date"`
-	HireDateExempt bool      `json:"hire_date_exempt"`
-	Membership     uuid.UUID `json:"membership_id"`
-	Kind           string    `json:"kind,omitempty"`
-	Alias          string    `json:"login_alias,omitempty"`
-	Phone          string    `json:"phone,omitempty"`
-	Email          string    `json:"email,omitempty"`
-	InRoster       bool      `json:"in_roster"`
-	Position       string    `json:"position_name,omitempty"`
+	Membership uuid.UUID `json:"membership_id"`
+	Kind       string    `json:"kind,omitempty"`
+	Alias      string    `json:"login_alias,omitempty"`
+	Phone      string    `json:"phone,omitempty"`
+	Email      string    `json:"email,omitempty"`
+	InRoster   bool      `json:"in_roster"`
 }
 
 type RequestView struct {

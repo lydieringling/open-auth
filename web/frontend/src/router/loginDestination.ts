@@ -1,5 +1,6 @@
 import { EMPTY_ID, type Me } from '../api/management';
 import { isRecordId, orgPath } from './workspaceContext';
+import { isPersonnelPath, personnelPagePath, personnelPath, readPersonnelLocation } from './personnelRoutes';
 
 type QueryRules = Record<string, readonly string[] | 'id'>;
 
@@ -12,9 +13,9 @@ const approvals: QueryRules = { kind: ['register', 'join', 'transfer', 'assign_c
   state: ['actionable', 'all', 'pending', 'approved', 'rejected', 'withdrawn', 'expired', 'invalid'] };
 const activations: QueryRules = { state: ['all', 'needs_action', 'mail_pending', 'awaiting_recipient'] };
 const fixed: Record<string, QueryRules> = {
-  '/account': { view: ['profile', 'security'], section: ['messages', 'audit'], message: 'id', record: 'id', unread: ['true'] },
+  '/account': { view: ['profile', 'security', 'personnel'], section: ['messages', 'audit'], message: 'id', record: 'id', unread: ['true'] },
   '/account/audit': { record: 'id' },
-  '/account/messages': { kind: ['approval', 'invitation', 'result', 'member_change'], unread: ['true'] },
+  '/account/messages': { kind: ['approval', 'invitation', 'result', 'member_change', 'personnel'], unread: ['true'] },
   '/account/applications': { notice: ['restricted'] },
   '/account/requests': { action: ['create'] },
   '/system/accounts': { action: ['create'] },
@@ -47,6 +48,10 @@ const dynamic: [RegExp, QueryRules][] = [
 ];
 
 export function loginDestination(path: string, search: string) {
+  if (isPersonnelPath(path)) {
+    const location = readPersonnelLocation(path, search);
+    return location ? personnelPagePath(location.page, location.selection) : personnelPath;
+  }
   const rules = fixed[path] ?? dynamic.find(([pattern]) => pattern.test(path))?.[1] ?? {};
   const params = new URLSearchParams(search);
   const target = new URLSearchParams();

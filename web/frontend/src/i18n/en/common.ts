@@ -63,6 +63,7 @@ export default {
     discardChanges: 'Discard and leave',
     offline: 'You are offline. Reconnect to retry.',
     pageFailed: 'This page is unavailable. Reload to try again.',
+    pageFailedTitle: 'Page could not load',
     requestId: 'Request ID',
     copyRequestId: 'Copy request ID',
     copied: 'Copied',

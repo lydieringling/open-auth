@@ -18,20 +18,27 @@ import (
 
 func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, budget time.Duration) {
 	register := func(method, path string, h http.HandlerFunc) {
+		prefix := "/v2/application"
+		if strings.HasPrefix(path, "/directory/") || strings.HasPrefix(path, "/subjects/") || strings.HasPrefix(path, "/streams/") {
+			prefix = "/v3/application"
+		}
 		limit := apps.Limit
 		if strings.HasPrefix(path, "/directory/") {
 			limit = apps.LimitDirectory
-		} else if strings.HasPrefix(path, "/members/") {
-			limit = apps.LimitMembers
 		}
-		mux.HandleFunc(method+" /v2/application"+path, httpx.WithRequest(budget, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(method+" "+prefix+path, httpx.WithRequest(budget, func(w http.ResponseWriter, r *http.Request) {
 			w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
 				return apps.AuditResponse(ctx, r.Pattern, status, code)
 			}, httpx.BusinessError)
 			requestLimit := limit
-			if (path == "/subjects/{sub}" && r.Header.Get("X-Member-Epoch") != "") ||
-				(path == "/status" && r.Header.Get("X-Member-Sync") == "1") {
-				requestLimit = apps.LimitMembers
+			if r.Header.Get("X-Member-Epoch") != "" || r.Header.Get("X-Member-Sync") != "" {
+				httpx.BusinessError(w, engine.ErrInput)
+				return
+			}
+			if strings.HasPrefix(path, "/streams/") {
+				requestLimit = func(ctx context.Context, raw string) error {
+					return apps.LimitStream(ctx, raw, r.PathValue("stream"), strings.HasSuffix(path, "/status"))
+				}
 			}
 			if err := requestLimit(r.Context(), httpx.Bearer(r)); err != nil {
 				httpx.BusinessError(w, err)
@@ -103,9 +110,13 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 	}
 	register("PUT", "/branding/logo", writeLogo)
 	register("DELETE", "/branding/logo", writeLogo)
-	for _, action := range []string{"start", "subjects", "history", "pull", "ack"} {
-		register("POST", "/members/"+action, jsonCall(func(r *http.Request, in application.MemberRequest) (application.MemberPage, error) {
-			return apps.Members(r.Context(), httpx.Bearer(r), action, in)
+	register("GET", "/streams/{stream}/status", func(w http.ResponseWriter, r *http.Request) {
+		out, err := apps.Stream(r.Context(), httpx.Bearer(r), r.PathValue("stream"), "status", "", application.StreamInput{})
+		reply(w, out, err)
+	})
+	for _, action := range []string{"start", "page", "read", "pull", "ack"} {
+		register("POST", "/streams/{stream}/"+action, jsonCall(func(r *http.Request, in application.StreamInput) (application.StreamResult, error) {
+			return apps.Stream(r.Context(), httpx.Bearer(r), r.PathValue("stream"), action, r.Header.Get("Idempotency-Key"), in)
 		}))
 	}
 	registerDirectory(register, apps)

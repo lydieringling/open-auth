@@ -71,11 +71,15 @@ func JSON(w http.ResponseWriter, status int, value any) {
 }
 
 func ReadJSON(w http.ResponseWriter, r *http.Request, value any) bool {
+	return ReadJSONLimit(w, r, value, 16384)
+}
+
+func ReadJSONLimit(w http.ResponseWriter, r *http.Request, value any, limit int64) bool {
 	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || ct != "application/json" || r.URL.RawQuery != "" {
 		return false
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	return err == nil && strings.HasPrefix(strings.TrimSpace(string(data)), "{") && json.Unmarshal(data, value, json.RejectUnknownMembers(true)) == nil
 }
 

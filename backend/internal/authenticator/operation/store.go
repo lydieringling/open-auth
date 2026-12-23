@@ -222,17 +222,30 @@ func ValidReason(reason string) bool {
 }
 
 func Audit(ctx context.Context, tx *sql.Tx, actor, org, target, reg, operation uuid.UUID, action string, reason ...string) error {
-	id := uuid.New()
-	var details []byte
+	var meta map[string]any
 	if len(reason) > 0 && reason[0] != "" {
+		meta = map[string]any{"reason": reason[0]}
+	}
+	return AuditDetails(ctx, tx, actor, org, target, reg, operation, action, meta)
+}
+
+// AuditDetails records structured references without storing request bodies.
+func AuditDetails(ctx context.Context, tx *sql.Tx, actor, org, target, reg, operation uuid.UUID, action string, meta map[string]any) error {
+	return AuditDetailsScoped(ctx, tx, actor, org, org, target, reg, operation, action, meta)
+}
+
+func AuditDetailsScoped(ctx context.Context, tx *sql.Tx, actor, actingOrg, scopeOrg, target, reg, operation uuid.UUID, action string, meta map[string]any) error {
+	var details []byte
+	if meta != nil {
 		var err error
-		details, err = json.Marshal(map[string]string{"reason": reason[0]})
+		details, err = json.Marshal(meta)
 		if err != nil {
 			return err
 		}
 	}
+	id := uuid.New()
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit_entry (id,occurred_at,retain_until,category,actor_id,acting_org_id,subject_id,registration_id,
 		scope_org_id,action,outcome,result_code,operation_id,request_id,safe_details) VALUES (?,UTC_TIMESTAMP(6),TIMESTAMPADD(DAY,365,UTC_TIMESTAMP(6)),'business_write',
-		?,?,?,?,?,?,'success','OK',?,?,?)`, id[:], dbx.NullableID(actor), dbx.NullableID(org), dbx.NullableID(target), dbx.NullableID(reg), dbx.NullableID(org), action, operation[:], dbx.NullableID(dbx.RequestID(ctx)), details)
+		?,?,?,?,?,?,'success','OK',?,?,?)`, id[:], dbx.NullableID(actor), dbx.NullableID(actingOrg), dbx.NullableID(target), dbx.NullableID(reg), dbx.NullableID(scopeOrg), action, operation[:], dbx.NullableID(dbx.RequestID(ctx)), details)
 	return err
 }

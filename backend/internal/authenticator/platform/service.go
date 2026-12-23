@@ -26,6 +26,7 @@ type Service struct {
 	Applications *application.Service
 	Operations   *operation.Store
 	Profiles     *profile.Service
+	Blobs        *profile.Avatars
 }
 
 func (p *Service) AuditResponse(ctx context.Context, action string, status int, code string) error {
@@ -40,6 +41,6 @@ func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.
 		Sessions:     session.New(db, e, keys, cipher, settings, clientSecret),
 		Credentials:  credential.New(db, e, keys, cipher, operations, settings.SMTP.ActionOrigin),
 		Applications: application.New(db, e, keys, cipher, operations, profiles, settings.Environment != "production"),
-		Profiles:     profiles,
+		Profiles:     profiles, Blobs: avatars,
 	}
 }

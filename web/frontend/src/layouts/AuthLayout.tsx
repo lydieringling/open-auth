@@ -38,7 +38,8 @@ export default function AuthLayout({ title, signUp, showAccountMenu = true, chil
                 <Box component="img" src={BRAND_ICON} alt="" width={20} height={20} />
                 <Typography component="span" variant="body1" sx={{ color: 'primary.main', fontWeight: 700 }}>{BRAND_NAME}</Typography>
               </Stack>
-              <Typography component="h1" variant="h4" sx={{ fontSize: 'clamp(2rem, 10vw, 2.15rem)' }}>{title}</Typography>
+              <Typography component="h1" variant="h4" sx={{ fontSize: 'clamp(1.5rem, 6.5vw, 2rem)', lineHeight: 1.35,
+                textWrap: 'balance', overflowWrap: 'anywhere', fontWeight: 600 }}>{title}</Typography>
             </Stack>
             {children}
             {footer && (

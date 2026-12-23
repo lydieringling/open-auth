@@ -63,6 +63,7 @@ export default {
     discardChanges: '放弃更改并离开',
     offline: '网络连接已断开。重新连接后可以重试。',
     pageFailed: '页面暂时无法显示。请重新加载。',
+    pageFailedTitle: '页面加载失败',
     requestId: '请求编号',
     copyRequestId: '复制请求编号',
     copied: '已复制',

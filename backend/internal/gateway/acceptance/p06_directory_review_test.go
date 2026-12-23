@@ -25,7 +25,7 @@ func TestP06DirectoryLivePreset(t *testing.T) {
 	atCommit := make(chan struct{})
 	release := make(chan struct{})
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == "/v2/application/directory/status" && check.Load() > 0 && check.Add(-1) == 0 {
+		if req.URL.Path == "/v3/application/directory/status" && check.Load() > 0 && check.Add(-1) == 0 {
 			close(atCommit)
 			select {
 			case <-release:

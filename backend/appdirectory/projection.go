@@ -80,7 +80,7 @@ func putOrganization(ctx context.Context, tx *sql.Tx, reg string, org Organizati
 }
 
 func putPerson(ctx context.Context, tx *sql.Tx, reg string, person Person, update bool) error {
-	if !validPersonStatus(person.PersonStatus) || person.DisplayName == "" {
+	if !validPersonStatus(person.PersonStatus) {
 		return errors.New("invalid directory person")
 	}
 	var personID *string
@@ -88,12 +88,12 @@ func putPerson(ctx context.Context, tx *sql.Tx, reg string, person Person, updat
 		id := person.PersonID.String()
 		personID = &id
 	}
-	query := `INSERT INTO open_auth_directory_person (registration_id,issuer,subject,person_id,display_name,state,frozen,hire_date) VALUES (?,?,?,?,?,?,?,?)`
+	query := `INSERT INTO open_auth_directory_person (registration_id,issuer,subject,person_id,display_name,state,frozen) VALUES (?,?,?,?,NULLIF(?,''),?,?)`
 	if update {
 		query += ` AS incoming ON DUPLICATE KEY UPDATE person_id=COALESCE(incoming.person_id,open_auth_directory_person.person_id),
-			display_name=incoming.display_name,state=incoming.state,frozen=incoming.frozen,hire_date=incoming.hire_date`
+			display_name=incoming.display_name,state=incoming.state,frozen=incoming.frozen`
 	}
-	_, err := tx.ExecContext(ctx, query, reg, person.Issuer, person.Subject, personID, person.DisplayName, person.State, person.Frozen, person.HireDate.Value)
+	_, err := tx.ExecContext(ctx, query, reg, person.Issuer, person.Subject, personID, person.DisplayName, person.State, person.Frozen)
 	return err
 }
 
@@ -101,20 +101,13 @@ func putRelation(ctx context.Context, tx *sql.Tx, reg string, who Identity, rela
 	if relation.ID == uuid.Nil || relation.Organization == uuid.Nil || (relation.Kind != "membership" && relation.Kind != "duty") {
 		return errors.New("invalid directory relationship")
 	}
-	var code, name, assigned, version any
-	if p := relation.Position; p != nil {
-		if relation.Kind != "membership" || p.Code == "" || p.Name == "" || p.ValidFrom.IsZero() || p.Version == 0 {
-			return errors.New("invalid directory position")
-		}
-		code, name, assigned, version = p.Code, p.Name, p.ValidFrom.UTC(), p.Version
-	}
 	var from any
 	if !relation.ValidFrom.IsZero() {
 		from = relation.ValidFrom.UTC()
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO open_auth_directory_relation (registration_id,id,kind,organization_id,issuer,subject,
-		valid_from,position_code,position_name,position_from,position_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		reg, relation.ID.String(), relation.Kind, relation.Organization.String(), who.Issuer, who.Subject, from, code, name, assigned, version)
+		valid_from) VALUES (?,?,?,?,?,?,?)`,
+		reg, relation.ID.String(), relation.Kind, relation.Organization.String(), who.Issuer, who.Subject, from)
 	return err
 }
 

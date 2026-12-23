@@ -34,12 +34,13 @@ func TestP08ReviewHireDateKeepsActivation(t *testing.T) {
 		return out
 	}
 	const date = "2018-06-07"
+	hr := setupHR(t, f)
 	edit := func(id uuid.UUID) {
 		t.Helper()
 		before := p08Member(t, f, f.admin, uuid.Nil, id)
-		out := p08HireDate(t, f, f.admin, uuid.Nil, id, date, before.Version, "", 200)
-		if out.Version != fmt.Sprint(before.Version+1) {
-			t.Fatal("date edit did not advance the optimistic account version")
+		hr.employment(t, f, id, date)
+		if p08Member(t, f, f.admin, uuid.Nil, id).Version != before.Version {
+			t.Fatal("personnel changed account")
 		}
 	}
 	user, password := newBrowser(t), testSecret(24)
@@ -54,7 +55,7 @@ func TestP08ReviewHireDateKeepsActivation(t *testing.T) {
 		loginBrowser(t, user, s.origin, login, password, nil)
 		var out profile.View
 		requestJSON(t, user, s.origin, "GET", "/v1/profile", "", nil, &out, 200)
-		if out.HireDate == nil || *out.HireDate != date {
+		if p11SelfDate(t, f, user) != date {
 			t.Fatal("activation did not preserve the edited date")
 		}
 	}
@@ -92,7 +93,7 @@ func TestP08ReviewHireDateKeepsActivation(t *testing.T) {
 		"login_alias": "p08-r01-alias", "expected_version": fmt.Sprint(p08Member(t, f, f.admin, uuid.Nil, cross.ID).Version),
 		"current_password": f.adminPassword, "reason": "Change a login identifier independently",
 	}, nil, 200)
-	edit(cross.ID)
+	p08HireDate(t, f, f.admin, uuid.Nil, cross.ID, date, 1, "", 404)
 	checkRedeem(stale.Action, 400)
 	t.Log("R01 in-person activation survives a date edit once; expired, replaced and security-stale codes are rejected")
 }

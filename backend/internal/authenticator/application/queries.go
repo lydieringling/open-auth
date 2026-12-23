@@ -45,13 +45,13 @@ func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org,
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.base_id,r.name,r.state,r.app_key,c.id,c.audience,r.version,
 		r.branding_version,r.state<>'closed' AND EXISTS(SELECT 1 FROM app_logo l WHERE l.registration_id=r.id),
-		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,? AND r.sync_avatar,? AND r.sync_time_zone,? AND r.sync_employee_number,
-		r.credential_version,c.secret_version,b.name,IF(?,COALESCE(r.launch_uri,''),''),r.session_policy,IF(?,f.policy,NULL)
-		FROM app_registration r LEFT JOIN member_feed f ON f.registration_id=r.id JOIN oidc_client c ON c.registration_id=r.id JOIN organization b ON b.id=r.base_id
+		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,? AND r.sync_avatar,? AND r.sync_time_zone,
+		r.credential_version,c.secret_version,b.name,IF(?,COALESCE(r.launch_uri,''),''),r.session_policy,IF(?,(SELECT JSON_OBJECTAGG(f.stream,f.policy) FROM stream_policy f WHERE f.registration_id=r.id),NULL)
+		FROM app_registration r JOIN oidc_client c ON c.registration_id=r.id JOIN organization b ON b.id=r.base_id
 		WHERE r.id>? AND (? IS NULL OR r.id=?) AND (? IS NULL OR r.base_id=?) AND (?='' OR r.state=?)
 		AND (? OR EXISTS(SELECT 1 FROM grant_source g
 			WHERE g.registration_id=r.id AND g.holder_org_id=? AND g.ended_at IS NULL)) ORDER BY `+order+` LIMIT ?`,
-		a.System, a.System, a.System, a.System, a.System, a.System, a.System, a.System, after[:], id, id, dbx.NullableID(base), base[:], state, state, a.System, org[:], limit)
+		a.System, a.System, a.System, a.System, a.System, a.System, a.System, after[:], id, id, dbx.NullableID(base), base[:], state, state, a.System, org[:], limit)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org,
 		var v ApplicationView
 		var policy []byte
 		if err := rows.Scan(&v.ID, &v.Base, &v.Name, &v.State, &v.Key, &v.Client, &v.Audience,
-			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.SyncAvatar, &v.SyncTimeZone, &v.SyncEmployee, &v.CredentialVersion, &v.OIDCSecretVersion, &v.BaseName, &v.LaunchURI, &v.SessionPolicy, &policy); err != nil {
+			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.SyncAvatar, &v.SyncTimeZone, &v.CredentialVersion, &v.OIDCSecretVersion, &v.BaseName, &v.LaunchURI, &v.SessionPolicy, &policy); err != nil {
 			return nil, err
 		}
 		if len(policy) > 0 {
@@ -83,28 +83,28 @@ func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org,
 }
 
 type ApplicationView struct {
-	Sharing           *memberfeed.Policy          `json:"member_sharing,omitempty"`
-	ID                uuid.UUID                   `json:"id"`
-	Base              uuid.UUID                   `json:"base_id"`
-	BaseName          string                      `json:"base_name"`
-	Name              string                      `json:"name"`
-	State             string                      `json:"state"`
-	SessionPolicy     authenticator.SessionPolicy `json:"session_policy"`
-	Key               string                      `json:"app_key"`
-	Client            string                      `json:"client_id"`
-	Audience          string                      `json:"audience"`
-	Version           uint64                      `json:"version,string"`
-	BrandingVersion   uint64                      `json:"branding_version,string"`
-	HasLogo           bool                        `json:"has_logo"`
-	Redirect          string                      `json:"redirect_uri,omitempty"`
-	LaunchURI         string                      `json:"launch_uri,omitempty"`
-	TTL               uint32                      `json:"ttl_seconds,omitempty"`
-	SyncDisplay       bool                        `json:"sync_display_name"`
-	SyncAvatar        bool                        `json:"sync_avatar"`
-	SyncEmployee      bool                        `json:"sync_employee_number"`
-	SyncTimeZone      bool                        `json:"sync_time_zone"`
-	CredentialVersion uint64                      `json:"credential_version,string"`
-	OIDCSecretVersion uint64                      `json:"oidc_secret_version,string"`
+	Sharing         map[string]memberfeed.Policy `json:"streams,omitempty"`
+	ID              uuid.UUID                    `json:"id"`
+	Base            uuid.UUID                    `json:"base_id"`
+	BaseName        string                       `json:"base_name"`
+	Name            string                       `json:"name"`
+	State           string                       `json:"state"`
+	SessionPolicy   authenticator.SessionPolicy  `json:"session_policy"`
+	Key             string                       `json:"app_key"`
+	Client          string                       `json:"client_id"`
+	Audience        string                       `json:"audience"`
+	Version         uint64                       `json:"version,string"`
+	BrandingVersion uint64                       `json:"branding_version,string"`
+	HasLogo         bool                         `json:"has_logo"`
+	Redirect        string                       `json:"redirect_uri,omitempty"`
+	LaunchURI       string                       `json:"launch_uri,omitempty"`
+	TTL             uint32                       `json:"ttl_seconds,omitempty"`
+	SyncDisplay     bool                         `json:"sync_display_name"`
+	SyncAvatar      bool                         `json:"sync_avatar"`
+
+	SyncTimeZone      bool   `json:"sync_time_zone"`
+	CredentialVersion uint64 `json:"credential_version,string"`
+	OIDCSecretVersion uint64 `json:"oidc_secret_version,string"`
 }
 
 type SourceView struct {

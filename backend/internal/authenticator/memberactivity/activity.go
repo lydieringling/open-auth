@@ -5,21 +5,26 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"time"
 
 	"github.com/google/uuid"
 	"open-auth/internal/dbx"
 )
 
 type Change struct {
-	Category     string    `json:"category"`
-	Action       string    `json:"action"`
-	Result       string    `json:"result"`
-	Label        string    `json:"label,omitempty"`
-	Registration uuid.UUID `json:"registration_id,omitzero"`
-	Decision     string    `json:"decision,omitempty"`
-	Side         string    `json:"side,omitempty"`
-	Before       *string   `json:"before,omitempty"`
-	After        *string   `json:"after,omitempty"`
+	Reference    uuid.UUID  `json:"reference_id,omitzero"`
+	Category     string     `json:"category"`
+	Action       string     `json:"action"`
+	Result       string     `json:"result"`
+	Label        string     `json:"label,omitempty"`
+	Registration uuid.UUID  `json:"registration_id,omitzero"`
+	Decision     string     `json:"decision,omitempty"`
+	Side         string     `json:"side,omitempty"`
+	Before       *string    `json:"before,omitempty"`
+	After        *string    `json:"after,omitempty"`
+	Fields       []string   `json:"fields,omitempty"`
+	EffectiveAt  *time.Time `json:"effective_at,omitempty"`
+	AppliedAt    *time.Time `json:"applied_at,omitempty"`
 }
 
 // Log joins the facts for each recipient under one operation. Silent operations
@@ -27,6 +32,7 @@ type Change struct {
 type Log struct {
 	Operation, Actor, Org, Approval uuid.UUID
 	Silent                          bool
+	NotifyActor                     bool
 }
 
 func (l Log) Record(ctx context.Context, tx *sql.Tx, recipient uuid.UUID, change Change) error {
@@ -47,8 +53,25 @@ func (l Log) Record(ctx context.Context, tx *sql.Tx, recipient uuid.UUID, change
 			approval_id=COALESCE(incoming.approval_id,member_activity.approval_id),
 			next_attempt_at=COALESCE(member_activity.next_attempt_at,incoming.next_attempt_at)`,
 		id[:], l.Operation[:], recipient[:], dbx.NullableID(l.Actor), dbx.NullableID(l.Actor), dbx.NullableID(l.Org), dbx.NullableID(l.Org),
-		dbx.NullableID(l.Approval), changes, !l.Silent && l.Actor != recipient)
+		dbx.NullableID(l.Approval), changes, !l.Silent && (l.Actor != recipient || l.NotifyActor))
 	return err
 }
 
 func Text(value string) *string { return &value }
+
+// Decode retains the historical audit event but never serves retired
+// personnel values through the general inbox or personal audit endpoints.
+func Decode(raw []byte, changes *[]Change) error {
+	if err := json.Unmarshal(raw, changes); err != nil {
+		return err
+	}
+	for i, c := range *changes {
+		switch c.Action {
+		case "change_hire_date", "membership_position", "profile_employee_number", "restore_hire_date":
+			(*changes)[i].Before = nil
+			(*changes)[i].After = nil
+			(*changes)[i].Label = ""
+		}
+	}
+	return nil
+}

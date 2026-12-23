@@ -40,7 +40,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
  ADD COLUMN sync_time_zone BOOLEAN DEFAULT FALSE`)
 	// A baseline 8 admission cannot have a subscriber. Supply an empty join
 	// target only for today's handler, and remove it before the backup.
-	sqlExec(t, db, `CREATE TABLE member_feed (registration_id BINARY(16) PRIMARY KEY, epoch BINARY(16), policy JSON)`)
+	sqlExec(t, db, `CREATE TABLE stream_progress (registration_id BINARY(16) PRIMARY KEY, stream VARCHAR(24), epoch BINARY(16), high_seq BIGINT,ack_seq BIGINT)`)
 	s := startTestServer(t, "baseline-eight", db)
 	s.settings.OIDC.PlatformClientID, s.settings.OIDC.PlatformAudience = "open-auth-platform", "open-auth-platform-api"
 	s.rebuild(t)
@@ -113,7 +113,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 		t.Fatal("fixture lacks the original confirmed v1 position")
 	}
 
-	sqlExec(t, db, "DROP TABLE member_feed")
+	sqlExec(t, db, "DROP TABLE stream_progress")
 	sqlExec(t, db, "ALTER TABLE app_registration DROP COLUMN sync_employee_number, DROP COLUMN sync_avatar, DROP COLUMN sync_time_zone")
 	// The optional drill uses the actual baseline 8 gateway and its original
 	// static build against a separate database restored from a logical backup.
@@ -167,6 +167,8 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 	applyMigration(t, db, autonomousSessionMigration)
 	applyMigration(t, db, profileMigration)
 	applyMigration(t, db, sharingMigration)
+	applyMigration(t, db, "027_personnel.sql")
+	applyMigration(t, db, "028_personnel_review.sql")
 	var status application.ConnectionStatus
 	appCall(t, s, app.AppCredential, "GET", "/status", nil, &status, 200)
 	if status.Acked != 1 || status.Committed != 2 || status.Epoch != epoch || status.Version != 1 {
@@ -178,7 +180,7 @@ func TestP06UpgradeFromBaseline8(t *testing.T) {
 	if who := p06Me(t, s, user); who.ID != person || who.Email != "baseline-eight@example.test" || who.Alias != "" {
 		t.Fatal("existing account and verified address were not preserved")
 	}
-	t.Logf("Baseline 8 through 16 retained subject and application stream %s with ACK 1 and queued seq 2", epoch)
+	t.Logf("Baseline 8 through 18 retained subject and application stream %s with ACK 1 and queued seq 2", epoch)
 }
 
 func provisionBaselineEight(t *testing.T, s *testServer, reg, person uuid.UUID, key, clientSecret string, savePassword func(*sql.Tx) error) {
@@ -237,7 +239,11 @@ func schemaName(t *testing.T, db *sql.DB) string {
 
 func copyP06Database(t *testing.T, source, target *sql.DB) {
 	t.Helper()
-	container, err := exec.CommandContext(t.Context(), "docker", "ps", "-q", "--filter", "label=com.docker.compose.project=open-auth-dev",
+	project := os.Getenv("OPEN_AUTH_TEST_COMPOSE_PROJECT")
+	if project == "" {
+		project = "open-auth-dev"
+	}
+	container, err := exec.CommandContext(t.Context(), "docker", "ps", "-q", "--filter", "label=com.docker.compose.project="+project,
 		"--filter", "label=com.docker.compose.service=mysql").Output()
 	if err != nil || len(strings.Fields(string(container))) != 1 {
 		t.Fatal("rollback fixture requires the development Compose MySQL container")

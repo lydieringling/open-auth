@@ -42,9 +42,9 @@ func lockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID) (registrati
 func readRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID, lock string) (registration, error) {
 	r := registration{id: id}
 	err := tx.QueryRowContext(ctx, `SELECT base_id,state,name,version,credential_version,branding_version,ttl_seconds,
-		COALESCE(fingerprint_version,0),credential_digest,credential_expires_at,close_at,sync_display_name,session_policy,sync_employee_number,sync_avatar,sync_time_zone
+		COALESCE(fingerprint_version,0),credential_digest,credential_expires_at,close_at,sync_display_name,session_policy,sync_avatar,sync_time_zone
 		FROM app_registration WHERE id=?`+lock, id[:]).Scan(&r.base, &r.state, &r.name, &r.version,
-		&r.credentialVersion, &r.brandingVersion, &r.ttl, &r.fingerprint, &r.digest, &r.expires, &r.closeAt, &r.grants.Display, &r.sessionPolicy, &r.grants.Employee, &r.grants.Avatar, &r.grants.Zone)
+		&r.credentialVersion, &r.brandingVersion, &r.ttl, &r.fingerprint, &r.digest, &r.expires, &r.closeAt, &r.grants.Display, &r.sessionPolicy, &r.grants.Avatar, &r.grants.Zone)
 
 	r.now = time.Now().UTC().Truncate(time.Microsecond)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -297,6 +297,7 @@ func (p *Service) Heartbeat(ctx context.Context, raw, instance string) (Heartbea
 }
 
 type ConnectionStatus struct {
+	Capabilities       map[string]string           `json:"capabilities"`
 	Registration       uuid.UUID                   `json:"registration_id"`
 	SessionPolicy      authenticator.SessionPolicy `json:"session_policy"`
 	State              string                      `json:"state"`
@@ -317,7 +318,7 @@ type Instance struct {
 }
 
 func connectionStatus(ctx context.Context, tx *sql.Tx, r registration) (ConnectionStatus, error) {
-	out := ConnectionStatus{Registration: r.id, SessionPolicy: r.sessionPolicy, State: r.state, Version: r.credentialVersion, Instances: []Instance{}}
+	out := ConnectionStatus{Capabilities: map[string]string{"directory": "v3", "subjects": "v3", "streams": "v3"}, Registration: r.id, SessionPolicy: r.sessionPolicy, State: r.state, Version: r.credentialVersion, Instances: []Instance{}}
 	if r.expires.Valid {
 		out.ExpiresAt = &r.expires.Time
 	}
@@ -379,8 +380,8 @@ type ReconciledSubject struct {
 }
 
 type KnownSubject struct {
-	Kind           string `json:"account_kind,omitempty"`
-	EmployeeNumber string `json:"employee_number,omitempty"`
+	Kind string `json:"account_kind,omitempty"`
+
 	ReconciledSubject
 	AvatarThumbnail []byte `json:"avatar_thumbnail,omitempty"`
 	TimeZone        string `json:"time_zone,omitempty"`
@@ -396,16 +397,16 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 	out.Subject = subject
 	var id uuid.UUID
 	var active, clientEnabled bool
-	var display, timeZone, kind, employee string
+	var display, timeZone, kind string
 	var avatar uuid.UUID
 	err := tx.QueryRowContext(ctx, `SELECT s.account_id,s.instant_cutoff,IF(r.sync_display_name,a.display_name,''),
-		IF(r.sync_time_zone,a.time_zone,''),a.kind,IF(r.sync_employee_number,COALESCE(a.employee_number,''),''),v.blob_id,
+		IF(r.sync_time_zone,a.time_zone,''),a.kind,v.blob_id,
 		EXISTS(SELECT 1 FROM oidc_client c WHERE c.registration_id=s.registration_id AND c.enabled),
 		a.state='active' AND NOT a.frozen AND o.state='active' FROM app_subject s JOIN account a ON a.id=s.account_id
 		JOIN app_registration r ON r.id=s.registration_id
 		LEFT JOIN avatar v ON r.sync_avatar AND v.account_id=s.account_id
 		JOIN organization o ON o.id=? WHERE s.registration_id=? AND s.external_subject=? AND s.first_admitted_at IS NOT NULL`,
-		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &display, &timeZone, &kind, &employee, &avatar, &clientEnabled, &active)
+		r.base[:], r.id[:], subject).Scan(&id, &out.Cutoff, &display, &timeZone, &kind, &avatar, &clientEnabled, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, authenticator.ErrMissing
 	}
@@ -416,7 +417,7 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 		out.Eligible, err = entitlement.Eligible(ctx, tx, id, r.id, r.base)
 	}
 	if out.Eligible && clientEnabled {
-		out.Kind, out.EmployeeNumber = kind, employee
+		out.Kind = kind
 		out.DisplayName, out.TimeZone = display, timeZone
 		out.account, out.avatar = id, avatar
 	}
@@ -426,18 +427,7 @@ func knownSubject(ctx context.Context, tx *sql.Tx, r registration, subject strin
 func (p *Service) Subject(ctx context.Context, raw, subject, memberEpoch string) (KnownSubject, error) {
 	row, err := applicationCall(ctx, p, raw, "application_subject", func(tx *sql.Tx, r registration) (subjectRead, error) {
 		if memberEpoch != "" {
-			epoch, err := uuid.Parse(memberEpoch)
-			if err != nil || epoch == uuid.Nil {
-				return subjectRead{}, engine.ErrInput
-			}
-			var active bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_feed f JOIN recovery_state c ON c.singleton=1
- WHERE f.registration_id=? AND f.epoch=? AND f.recovery_generation=c.generation AND f.policy->'$.profile_events'=TRUE)`, r.id[:], epoch[:]).Scan(&active); err != nil {
-				return subjectRead{}, err
-			}
-			if !active || r.state != "active" {
-				return subjectRead{}, authenticator.ErrStaleEpoch
-			}
+			return subjectRead{}, engine.ErrInput
 		}
 		out, err := knownSubject(ctx, tx, r, subject)
 		if err != nil {

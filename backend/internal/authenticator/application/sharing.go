@@ -4,366 +4,283 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"slices"
-	"time"
-
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
-	"open-auth/internal/authenticator/entitlement"
+	"open-auth/internal/authenticator/memberactivity"
 	"open-auth/internal/authenticator/memberfeed"
-	"open-auth/internal/dbx"
+	"open-auth/internal/authenticator/operation"
+	"open-auth/internal/authenticator/personnel"
 	"open-auth/internal/engine"
+	"reflect"
+	"slices"
+	"time"
 )
 
-func configureSharing(ctx context.Context, tx *sql.Tx, r registration, in LifecycleInput, op uuid.UUID) error {
-	var old []byte
-	var grants memberfeed.Grants
-	err := tx.QueryRowContext(ctx, `SELECT f.policy,r.sync_display_name,r.sync_employee_number,r.sync_avatar,r.sync_time_zone
- FROM app_registration r LEFT JOIN member_feed f ON f.registration_id=r.id WHERE r.id=?`, r.id[:]).Scan(&old, &grants.Display, &grants.Employee, &grants.Avatar, &grants.Zone)
-	if err != nil {
-		return err
-	}
-	var previous memberfeed.Policy
-	if len(old) > 0 {
-		if err := json.Unmarshal(old, &previous); err != nil {
-			return err
+func subset[T comparable](a, b []T) bool {
+	for i, k := range a {
+		if !slices.Contains(b, k) || slices.Contains(a[:i], k) {
+			return false
 		}
 	}
-	p := previous
-	if in.Sharing != nil {
-		p = *in.Sharing
-	}
-	if p.Profile && grants == (memberfeed.Grants{}) {
-		if !previous.Profile {
-			return authenticator.ErrForbidden
-		}
-		p.Profile = false
-	}
-	if len(p.Orgs) > 0 && r.sessionPolicy != authenticator.ManagedSessions {
-		return authenticator.ErrSessionPolicyUnsupported
-	}
-	if len(p.Orgs) > 64 || (len(p.Orgs) == 0 && (p.History || p.From != nil || p.Until != nil)) || (len(p.Orgs) > 0 && p.From == nil) ||
-		(p.Until != nil && !p.Until.After(*p.From)) {
+	return true
+}
+func validPolicy(ctx context.Context, tx *sql.Tx, r registration, s string, p memberfeed.Policy) error {
+	if !subset(p.Subscribe, p.Read) {
 		return engine.ErrInput
 	}
-	for _, bound := range []*time.Time{p.From, p.Until} {
-		if bound != nil {
-			utc := bound.UTC()
-			if utc.Year() < 1000 || utc.Year() > 9999 || utc.Nanosecond()%1000 != 0 {
+	if len(p.Read) == 0 {
+		if !reflect.DeepEqual(p, memberfeed.Policy{}) {
+			return engine.ErrInput
+		}
+		return nil
+	}
+	allowed := []string{"display_name", "avatar", "time_zone"}
+	if s != memberfeed.ProfileStream && r.sessionPolicy != authenticator.ManagedSessions {
+		return authenticator.ErrSessionPolicyUnsupported
+	}
+	switch s {
+	case memberfeed.ProfileStream:
+		if len(p.Orgs)+len(p.OrgRoots) > 0 || p.HasHistory() {
+			return engine.ErrInput
+		}
+	case memberfeed.HistoryStream:
+		allowed = []string{"membership"}
+		if len(p.Orgs)+len(p.OrgRoots) != 0 || !p.HasHistory() {
+			return engine.ErrInput
+		}
+	case memberfeed.HRStream:
+		allowed = personnel.Fields
+		if len(p.Orgs)+len(p.OrgRoots) == 0 && !p.HasHistory() || p.Purpose == "" || p.Expires == nil || !p.Expires.After(r.now) {
+			return engine.ErrInput
+		}
+		var ok bool
+		if err := tx.QueryRowContext(ctx, "SELECT mapping_mode='complete' AND permission='mirror' FROM app_directory WHERE registration_id=?", r.id[:]).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return authenticator.ErrForbidden
+		}
+		for _, f := range [][]string{p.Read, p.Subscribe} {
+			if p.HasHistory() && slices.Contains(f, "employment_status") && !subset([]string{"employment_start", "employment_until"}, f) {
 				return engine.ErrInput
 			}
-			*bound = utc
 		}
+	default:
+		return engine.ErrInput
 	}
-	for i, id := range p.Orgs {
-		if id == uuid.Nil || slices.Contains(p.Orgs[:i], id) {
+	if !subset(p.Read, allowed) || len(p.History) > maxExactOrganizations || len(p.Orgs) > maxExactOrganizations ||
+		len(p.OrgRoots) > maxOrganizationRoots || len(p.HistoryRoots) > maxOrganizationRoots ||
+		len(p.Orgs) > 0 && len(p.OrgRoots) > 0 || len(p.History) > 0 && len(p.HistoryRoots) > 0 ||
+		p.HasHistory() != (p.From != nil) || p.Until != nil && (p.From == nil || !p.Until.After(*p.From)) ||
+		s == memberfeed.HRStream && p.From != nil && !p.From.Before(r.now) {
+		return engine.ErrInput
+	}
+	if s != memberfeed.HRStream && (p.Confirmation != uuid.Nil || p.Purpose != "" || p.Expires != nil) {
+		return engine.ErrInput
+	}
+	for _, bound := range []*time.Time{p.From, p.Until, p.Expires} {
+		if bound != nil && (bound.Year() < 1000 || bound.Nanosecond()%1000 != 0) {
 			return engine.ErrInput
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM organization WHERE id=?)", id[:]).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
+	}
+	for _, ids := range [][]uuid.UUID{p.Orgs, p.History, p.OrgRoots, p.HistoryRoots} {
+		if !subset(ids, ids) {
 			return engine.ErrInput
 		}
 	}
-	encoded, err := json.Marshal(p)
-	if err != nil {
-		return err
+	return nil
+}
+func narrowed(p, old memberfeed.Policy, tree SharingTree) bool {
+	return old.Expires != nil && p.Expires != nil && !p.Expires.After(*old.Expires) && p.Purpose == old.Purpose && subset(p.Read, old.Read) && subset(p.Subscribe, old.Subscribe) &&
+		tree.rulesNarrowed(p, old) &&
+		(p.From == nil || old.From != nil && !p.From.Before(*old.From) && (old.Until == nil || p.Until != nil && !p.Until.After(*old.Until)))
+}
+func configureSharing(ctx context.Context, tx *sql.Tx, r registration, in LifecycleInput, log memberactivity.Log) error {
+	op := log.Operation
+	for s := range in.Sharing {
+		if !slices.Contains(memberfeed.Streams, s) {
+			return engine.ErrInput
+		}
 	}
-	before, err := json.Marshal(previous)
-	if err != nil {
-		return err
-	}
-	if string(encoded) != string(before) || (p.Profile && grants != r.grants) {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM member_feed WHERE registration_id=?", r.id[:]); err != nil {
+	for _, s := range memberfeed.Streams {
+		pol, supplied := in.Sharing[s]
+		flags := s == memberfeed.ProfileStream && (in.SyncDisplay != nil || in.SyncAvatar != nil || in.SyncTimeZone != nil)
+		if !supplied && !flags {
+			continue
+		}
+		var old memberfeed.Policy
+		var previousAuth uuid.UUID
+		var raw []byte
+		err := tx.QueryRowContext(ctx, "SELECT policy,authorization FROM stream_policy WHERE registration_id=? AND stream=?", r.id[:], s).Scan(&raw, &previousAuth)
+		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		if p.Profile || len(p.Orgs) > 0 {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO member_feed(registration_id,policy,epoch) VALUES (?,?,?)", r.id[:], encoded, uuid.Nil[:]); err != nil {
+		if err == nil {
+			if err = json.Unmarshal(raw, &old); err != nil {
+				return err
+			}
+		}
+		if s == memberfeed.HRStream && old.Expires != nil && !r.now.Before(*old.Expires) {
+			if err := expireSharing(ctx, tx, r.id, r.base, previousAuth, old); err != nil {
+				return err
+			}
+			old, previousAuth = memberfeed.Policy{}, uuid.Nil
+		}
+		if flags {
+			var g memberfeed.Grants
+			if err = tx.QueryRowContext(ctx, "SELECT sync_display_name,sync_avatar,sync_time_zone FROM app_registration WHERE id=?", r.id[:]).Scan(&g.Display, &g.Avatar, &g.Zone); err != nil {
+				return err
+			}
+			if supplied && (!subset(pol.Read, g.Fields()) || !subset(g.Fields(), pol.Read)) {
+				return engine.ErrInput
+			}
+			if !supplied {
+				pol.Read = g.Fields()
+				for _, v := range old.Subscribe {
+					if slices.Contains(pol.Read, v) {
+						pol.Subscribe = append(pol.Subscribe, v)
+					}
+				}
+			}
+		}
+		if e := validPolicy(ctx, tx, r, s, pol); e != nil {
+			return e
+		}
+		if s == memberfeed.ProfileStream {
+			if _, err = tx.ExecContext(ctx, "UPDATE app_registration SET sync_display_name=?,sync_avatar=?,sync_time_zone=? WHERE id=?", slices.Contains(pol.Read, "display_name"), slices.Contains(pol.Read, "avatar"), slices.Contains(pol.Read, "time_zone"), r.id[:]); err != nil {
+				return err
+			}
+		}
+		confirm := pol.Confirmation
+		pol.Confirmation = uuid.Nil
+		if sharingPolicyHash(old) == sharingPolicyHash(pol) {
+			continue
+		}
+		var coverage SharingCoverage
+		var tree SharingTree
+		if s != memberfeed.ProfileStream && len(pol.Read) > 0 {
+			var e error
+			tree, e = ReadSharingTree(ctx, tx, r.base, r.id)
+			if e != nil {
+				return e
+			}
+			if in.SharingTreeVersion != "" && in.SharingTreeVersion != tree.Revision {
+				return authenticator.ErrVersion
+			}
+			if s == memberfeed.HistoryStream && len(pol.HistoryRoots) > 0 && in.SharingTreeVersion == "" {
+				return engine.ErrInput
+			}
+			coverage, e = tree.coverage(pol, s == memberfeed.HRStream)
+			if e != nil {
+				return e
+			}
+			tree.compactRoots(&pol)
+			if sharingPolicyHash(old) == sharingPolicyHash(pol) {
+				continue
+			}
+		}
+		if s == memberfeed.HRStream && len(pol.Read) > 0 && !narrowed(pol, old, tree) {
+			var proof []byte
+			var approvedScope string
+			err = tx.QueryRowContext(ctx, `SELECT c.policy->'$.grant',COALESCE(c.policy->>'$.scope_version','') FROM personnel_confirmation c JOIN personnel_grant g ON g.id=c.grant_id JOIN account a ON a.id=g.account_id
+ WHERE c.id=? AND c.registration_id=? AND CAST(c.policy->>'$.version' AS UNSIGNED)=? AND NOT c.consumed
+ AND g.base_id=? AND a.home_base_id=g.base_id AND a.kind='standard' AND NOT EXISTS(SELECT 1 FROM system_admin sa WHERE sa.account_id=a.id) AND g.state='active' AND g.role='lead' AND a.state='active' AND NOT a.frozen
+ AND g.valid_from<=UTC_TIMESTAMP(6) AND (g.valid_until IS NULL OR g.valid_until>UTC_TIMESTAMP(6)) FOR UPDATE OF c`, confirm[:], r.id[:], r.version, r.base[:]).Scan(&proof, &approvedScope)
+			var approved memberfeed.Policy
+			if err != nil || json.Unmarshal(proof, &approved) != nil || sharingPolicyHash(approved) != sharingPolicyHash(pol) ||
+				approvedScope == "" && (len(pol.OrgRoots)+len(pol.HistoryRoots) != 0 || len(pol.Orgs) > 64 || len(pol.History) > 64) {
+				return authenticator.ErrForbidden
+			}
+			if approvedScope != "" && approvedScope != coverage.Version {
+				return authenticator.ErrVersion
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE personnel_confirmation SET consumed=TRUE WHERE id=?", confirm[:]); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM stream_policy WHERE registration_id=? AND stream=?", r.id[:], s); err != nil {
+			return err
+		}
+		var auth uuid.UUID
+		if len(pol.Read) > 0 {
+			raw, err = json.Marshal(pol)
+			if err != nil {
+				return err
+			}
+			auth = uuid.New()
+			if _, err = tx.ExecContext(ctx, "INSERT INTO stream_policy VALUES (?,?,?,?)", r.id[:], s, raw, auth[:]); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO stream_progress(registration_id,stream,epoch) VALUES (?,?,?)", r.id[:], s, uuid.Nil[:]); err != nil {
+				return err
+			}
+		}
+		if s == memberfeed.HRStream {
+			result := "expanded"
+			switch {
+			case len(old.Read) == 0:
+				result = "granted"
+			case len(pol.Read) == 0:
+				result = "revoked"
+			case len(old.Subscribe) > 0 && len(pol.Subscribe) == 0:
+				result = "unsubscribed"
+			case narrowed(pol, old, tree):
+				result = "narrowed"
+			}
+			details := map[string]any{"before": sharingAudit(old, previousAuth), "after": sharingAudit(pol, auth),
+				"confirmation_id": confirm, "change": result, "scope": coverage}
+			if err = operation.AuditDetails(ctx, tx, log.Actor, r.base, uuid.Nil, r.id, op, "personnel_sharing_configure", details); err != nil {
+				return err
+			}
+			reference := auth
+			if reference == uuid.Nil {
+				reference = previousAuth
+			}
+			if err = NotifyPersonnelSharing(ctx, tx, log, r.id, reference, result); err != nil {
+				return err
+			}
+		} else if s == memberfeed.HistoryStream {
+			if err = operation.AuditDetails(ctx, tx, log.Actor, r.base, uuid.Nil, r.id, op, "personnel_sharing_scope",
+				map[string]any{"stream": s, "authorization_version": auth, "scope": coverage,
+					"org_ids": pol.Orgs, "history_org_ids": pol.History, "org_root_ids": pol.OrgRoots, "history_org_root_ids": pol.HistoryRoots}); err != nil {
 				return err
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE audit_entry SET safe_details=JSON_SET(safe_details,'$.member_sharing',CAST(? AS JSON),
- '$.sync_display_name',?,'$.sync_employee_number',?,'$.sync_avatar',?,'$.sync_time_zone',?) WHERE operation_id=? AND action='registration_configure'`,
-		encoded, grants.Display, grants.Employee, grants.Avatar, grants.Zone, op[:])
+	_, err := tx.ExecContext(ctx, `UPDATE audit_entry SET safe_details=JSON_SET(COALESCE(safe_details,JSON_OBJECT()),'$.streams',COALESCE((SELECT JSON_OBJECTAGG(stream,BIN_TO_UUID(authorization)) FROM stream_policy WHERE registration_id=?),JSON_OBJECT())) WHERE operation_id=? AND action='registration_configure'`, r.id[:], op[:])
 	return err
 }
 
-type MemberRequest struct {
-	Epoch      uuid.UUID `json:"stream_epoch,omitzero"`
-	Ack        uint64    `json:"ack_seq,string"`
-	After      string    `json:"after"`
-	Membership uuid.UUID `json:"membership_id,omitzero"`
-	Limit      int       `json:"limit"`
-}
-
-type MemberRecord struct {
-	ID      uuid.UUID  `json:"membership_id"`
-	Person  uuid.UUID  `json:"person_id"`
-	Org     uuid.UUID  `json:"org_id"`
-	Start   time.Time  `json:"valid_from"`
-	End     *time.Time `json:"valid_until,omitempty"`
-	Version uint64     `json:"version,string"`
-}
-
-type MemberPage struct {
-	Epoch    uuid.UUID          `json:"stream_epoch"`
-	Policy   memberfeed.Policy  `json:"member_sharing"`
-	Ack      uint64             `json:"acked_seq,string"`
-	High     uint64             `json:"committed_seq,string"`
-	Next     string             `json:"next,omitempty"`
-	Subjects []string           `json:"subjects,omitempty"`
-	History  []MemberRecord     `json:"memberships,omitempty"`
-	Events   []memberfeed.Event `json:"events,omitempty"`
-}
-
-func (p *Service) Members(ctx context.Context, raw, action string, in MemberRequest) (MemberPage, error) {
-	if action == "start" && in != (MemberRequest{}) {
-		return MemberPage{}, engine.ErrInput
+// ValidateHRSharing shares the final configuration constraints with both
+// sides of the confirmation exchange. No registration credentials leave this package.
+func ValidateHRSharing(ctx context.Context, tx *sql.Tx, base, id uuid.UUID, version uint64, policy *memberfeed.Policy) (string, SharingCoverage, error) {
+	var coverage SharingCoverage
+	if len(policy.Read) == 0 || policy.Confirmation != uuid.Nil {
+		return "", coverage, engine.ErrInput
 	}
-	if in.Limit == 0 {
-		in.Limit = 50
+	var r registration
+	r.id = id
+	err := tx.QueryRowContext(ctx, `SELECT base_id,name,version,state,session_policy,close_at,UTC_TIMESTAMP(6) FROM app_registration WHERE id=? AND base_id=? FOR SHARE`, id[:], base[:]).Scan(&r.base, &r.name, &r.version, &r.state, &r.sessionPolicy, &r.closeAt, &r.now)
+	if err == sql.ErrNoRows {
+		return "", coverage, authenticator.ErrVersion
 	}
-	if in.Limit < 1 || in.Limit > 100 || len(in.After) > 255 {
-		return MemberPage{}, engine.ErrInput
-	}
-	return applicationCall(ctx, p, raw, "member_"+action, func(tx *sql.Tx, r registration) (MemberPage, error) {
-		var out MemberPage
-		if r.state != "active" {
-			return out, authenticator.ErrForbidden
-		}
-		if action == "start" {
-			if err := memberfeed.Barrier(ctx, tx, true); err != nil {
-				return out, err
-			}
-		}
-		var recovery, stored, delivered uint64
-		var policy []byte
-		err := tx.QueryRowContext(ctx, `SELECT f.policy,f.epoch,f.recovery_generation,c.generation,f.high_seq,f.delivered_seq,f.ack_seq
- FROM member_feed f JOIN recovery_state c ON c.singleton=1
- JOIN oidc_client o ON o.registration_id=f.registration_id AND o.enabled WHERE f.registration_id=? FOR UPDATE OF f FOR SHARE OF c`, r.id[:]).
-			Scan(&policy, &out.Epoch, &stored, &recovery, &out.High, &delivered, &out.Ack)
-		if err == sql.ErrNoRows {
-			return out, authenticator.ErrForbidden
-		}
-		if err != nil {
-			return out, err
-		}
-		if err = json.Unmarshal(policy, &out.Policy); err != nil {
-			return out, err
-		}
-		if r.sessionPolicy != authenticator.ManagedSessions && len(out.Policy.Orgs) > 0 {
-			return out, authenticator.ErrForbidden
-		}
-		standalone := action == "history" && in.Epoch == uuid.Nil
-		if !standalone && !out.Policy.Profile && !out.Policy.History {
-			return out, authenticator.ErrForbidden
-		}
-		if action != "start" && !standalone {
-			if in.Epoch == uuid.Nil || out.Epoch != in.Epoch {
-				return out, authenticator.ErrStaleEpoch
-			}
-			if stored != recovery {
-				return out, authenticator.ErrReconcile
-			}
-			if out.Ack < out.High {
-				var expired bool
-				err = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM member_feed_event WHERE registration_id=? AND seq=? AND created_at>UTC_TIMESTAMP(6)-INTERVAL 7 DAY)`, r.id[:], out.Ack+1).Scan(&expired)
-				if err != nil {
-					return out, err
-				}
-				if expired {
-					return out, authenticator.ErrReconcile
-				}
-			}
-		}
-		switch action {
-		case "start":
-			out.Epoch = uuid.New()
-			out.Ack, out.High = 0, 0
-			err = memberfeed.Reset(ctx, tx, r.id, out.Epoch, recovery)
-		case "subjects":
-			if !out.Policy.Profile {
-				return out, authenticator.ErrForbidden
-			}
-			err = out.subjects(ctx, tx, r, in)
-		case "history":
-			if len(out.Policy.Orgs) == 0 {
-				return out, authenticator.ErrForbidden
-			}
-			err = out.history(ctx, tx, r, in)
-		case "pull":
-			err = out.pull(ctx, tx, r, in)
-		case "ack":
-			if in.Ack == 0 || in.Ack > delivered {
-				return out, engine.ErrInput
-			}
-			if in.Ack > out.Ack {
-				out.Ack = in.Ack
-				if _, err = tx.ExecContext(ctx, "DELETE FROM member_feed_event WHERE registration_id=? AND seq<=?", r.id[:], in.Ack); err == nil {
-					_, err = tx.ExecContext(ctx, "UPDATE member_feed SET ack_seq=? WHERE registration_id=?", in.Ack, r.id[:])
-				}
-			}
-		default:
-			return out, engine.ErrInput
-		}
-		if err != nil {
-			return out, err
-		}
-		return out, dbx.AuditRead(ctx, tx, uuid.Nil, uuid.Nil, uuid.Nil, r.id, "member_"+action)
-	})
-}
-
-// Use the same authorized projection for baseline paging and delivery.
-// One query per page avoids repeated recursive grant lookups under the registration lock.
-func sharedSubjects(ctx context.Context, tx *sql.Tx, r registration, after string, limit int, only []string) ([]string, error) {
-	query := entitlement.EffectiveSources + ` SELECT sub.external_subject FROM app_subject sub JOIN account a ON a.id=sub.account_id
- JOIN organization o ON o.id=? WHERE sub.registration_id=? AND sub.first_admitted_at IS NOT NULL AND sub.external_subject>?
- AND a.state='active' AND NOT a.frozen AND o.state='active' AND ` + entitlement.EligibilityPredicate
-	args := []any{r.id[:], r.base[:], r.id[:], after}
-	if only != nil {
-		ids, err := json.Marshal(only)
-		if err != nil {
-			return nil, err
-		}
-		query += ` AND sub.external_subject IN (SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS(id VARCHAR(255) PATH '$')) ids)`
-		args = append(args, ids)
-	}
-	rows, err := tx.QueryContext(ctx, query+" ORDER BY sub.external_subject LIMIT ?", append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return "", coverage, err
 	}
-	defer rows.Close()
-	var result []string
-	for rows.Next() {
-		var sub string
-		if err := rows.Scan(&sub); err != nil {
-			return nil, err
-		}
-		result = append(result, sub)
+	if r.version != version {
+		return "", coverage, authenticator.ErrVersion
 	}
-	return result, rows.Err()
-}
-
-func (out *MemberPage) subjects(ctx context.Context, tx *sql.Tx, r registration, in MemberRequest) error {
-	subjects, err := sharedSubjects(ctx, tx, r, in.After, in.Limit+1, nil)
+	if r.state == "closed" || r.due() {
+		return "", coverage, authenticator.ErrTerminal
+	}
+	if err = validPolicy(ctx, tx, r, memberfeed.HRStream, *policy); err != nil {
+		return "", coverage, err
+	}
+	tree, err := ReadSharingTree(ctx, tx, base, id)
 	if err != nil {
-		return err
+		return "", coverage, err
 	}
-	if len(subjects) > in.Limit {
-		subjects = subjects[:in.Limit]
-		out.Next = subjects[in.Limit-1]
-	}
-	out.Subjects = subjects
-	return nil
-}
-
-func (out *MemberPage) history(ctx context.Context, tx *sql.Tx, r registration, in MemberRequest) error {
-	var after uuid.UUID
-	var err error
-	if in.After != "" {
-		if after, err = uuid.Parse(in.After); err != nil {
-			return engine.ErrInput
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.account_id,m.org_id,m.started_at,m.ended_at,
- (SELECT MAX(v.version) FROM membership_revision v WHERE v.membership_id=m.id)
- FROM member_feed f JOIN JSON_TABLE(f.policy,'$.history_org_ids[*]' COLUMNS(org CHAR(36) PATH '$')) ids
- JOIN membership m ON m.org_id=UUID_TO_BIN(ids.org)
- WHERE f.registration_id=? AND m.id>? AND (? IS NULL OR m.id=?) AND (m.ended_at IS NULL OR m.ended_at>?)
- AND (? IS NULL OR m.started_at<?) ORDER BY m.id LIMIT ?`, r.id[:], after[:], dbx.NullableID(in.Membership), in.Membership[:], out.Policy.From, out.Policy.Until, out.Policy.Until, in.Limit+1)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(out.History) == in.Limit {
-			out.Next = out.History[in.Limit-1].ID.String()
-			break
-		}
-		var m MemberRecord
-		if err := rows.Scan(&m.ID, &m.Person, &m.Org, &m.Start, &m.End, &m.Version); err != nil {
-			return err
-		}
-		if !out.Policy.Clip(&m.Start, m.End) {
-			return authenticator.ErrReconcile
-		}
-		if m.End == nil {
-			m.End = out.Policy.Until
-		}
-		out.History = append(out.History, m)
-	}
-	return rows.Err()
-}
-
-func (out *MemberPage) pull(ctx context.Context, tx *sql.Tx, r registration, in MemberRequest) error {
-	rows, err := tx.QueryContext(ctx, "SELECT payload FROM member_feed_event WHERE registration_id=? AND seq>? ORDER BY seq LIMIT ?", r.id[:], out.Ack, in.Limit)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	last := out.Ack
-	for rows.Next() {
-		var data []byte
-		var e memberfeed.Event
-		if err := rows.Scan(&data); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &e); err != nil {
-			return err
-		}
-		last++
-		if e.Sequence != last {
-			return authenticator.ErrReconcile
-		}
-		out.Events = append(out.Events, e)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if last != min(out.High, out.Ack+uint64(in.Limit)) {
-		return authenticator.ErrReconcile
-	}
-	var candidates, allowed []string
-	for _, e := range out.Events {
-		if e.Subject != "" {
-			candidates = append(candidates, e.Subject)
-		}
-	}
-	if len(candidates) > 0 {
-		allowed, err = sharedSubjects(ctx, tx, r, "", len(candidates), candidates)
-		if err != nil {
-			return err
-		}
-	}
-	for i, e := range out.Events {
-		switch e.Type {
-		case "profile_changed", "profile_refresh":
-			if !out.Policy.Profile {
-				return authenticator.ErrReconcile
-			}
-			fields := r.grants.Filter(e.Fields)
-			if !slices.Contains(allowed, e.Subject) || (e.Type == "profile_changed" && len(fields) == 0) {
-				out.Events[i] = memberfeed.Event{Sequence: e.Sequence, Type: "watermark"}
-			} else {
-				out.Events[i].Fields = fields
-			}
-		case "membership_changed":
-			if !out.Policy.History || !slices.Contains(out.Policy.Orgs, e.Org) || e.From == nil || !out.Policy.Clip(e.From, e.Until) {
-				return authenticator.ErrReconcile
-			}
-			if e.Until == nil {
-				out.Events[i].Until = out.Policy.Until
-			}
-		default:
-			return authenticator.ErrReconcile
-		}
-	}
-	if last == out.Ack {
-		return nil
-	}
-	_, err = tx.ExecContext(ctx, "UPDATE member_feed SET delivered_seq=GREATEST(delivered_seq,?) WHERE registration_id=?", last, r.id[:])
-	return err
+	coverage, err = tree.coverage(*policy, true)
+	tree.compactRoots(policy)
+	return r.name, coverage, err
 }

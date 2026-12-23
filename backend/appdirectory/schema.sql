@@ -26,8 +26,7 @@ CREATE TABLE IF NOT EXISTS open_auth_directory_person (
   issuer VARCHAR(255) NOT NULL,
   subject VARCHAR(255) NOT NULL,
   person_id CHAR(36),
-  hire_date DATE,
-  display_name VARCHAR(160) NOT NULL,
+  display_name VARCHAR(160) NULL,
   state ENUM('pending','active','disabled') NOT NULL,
   frozen BOOLEAN NOT NULL,
   PRIMARY KEY (registration_id,issuer,subject)
@@ -41,10 +40,6 @@ CREATE TABLE IF NOT EXISTS open_auth_directory_relation (
   issuer VARCHAR(255) NOT NULL,
   subject VARCHAR(255) NOT NULL,
   valid_from DATETIME(6),
-  position_code VARCHAR(32),
-  position_name VARCHAR(160),
-  position_from DATETIME(6),
-  position_version BIGINT UNSIGNED,
   PRIMARY KEY (registration_id,kind,id),
   FOREIGN KEY (registration_id,organization_id) REFERENCES open_auth_directory_org(registration_id,id),
   FOREIGN KEY (registration_id,issuer,subject) REFERENCES open_auth_directory_person(registration_id,issuer,subject) ON DELETE CASCADE

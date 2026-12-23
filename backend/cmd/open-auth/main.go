@@ -16,6 +16,7 @@ import (
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/directory"
+	"open-auth/internal/authenticator/filebinding"
 	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/config"
@@ -33,9 +34,9 @@ func main() {
 		command = os.Args[1]
 	}
 	switch command {
-	case "check-config", "check-application-cutover", "serve", "initialize", "backfill-avatar-thumbnails":
+	case "check-config", "check-application-cutover", "serve", "initialize", "verify-personnel-files", "backfill-personnel-file-bindings", "backfill-avatar-thumbnails":
 	default:
-		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|check-application-cutover|serve|initialize|backfill-avatar-thumbnails} [-config <path>]")
+		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|check-application-cutover|serve|initialize|verify-personnel-files|backfill-personnel-file-bindings|backfill-avatar-thumbnails} [-config <path>]")
 		os.Exit(2)
 	}
 	flags := flag.NewFlagSet(command, flag.ExitOnError)
@@ -86,6 +87,32 @@ func run(settings config.Settings, command, frontendDir string) error {
 
 	if err := checkSchema(ctx, deps.db); err != nil {
 		return err
+	}
+	if command == "verify-personnel-files" {
+		job, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := deps.checkAvatars(ctx); err != nil {
+			return err
+		}
+		total, err := profile.NewAvatars(deps.avatarDB).VerifyDocuments(job, deps.db)
+		fmt.Printf("Personnel files verified: %d\n", total)
+		return err
+	}
+	if command == "backfill-personnel-file-bindings" {
+		job, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		updated, remaining, err := filebinding.Backfill(job, deps.db)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Legacy personnel request bindings added: %d. Unresolved requests: %d\n", updated, remaining)
+		if remaining > 0 {
+			if err := filebinding.Verify(job, deps.db); err != nil {
+				return err
+			}
+			return errors.New("legacy personnel requests still require binding evidence")
+		}
+		return nil
 	}
 	if command == "backfill-avatar-thumbnails" {
 		job, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

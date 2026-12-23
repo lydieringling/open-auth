@@ -185,10 +185,10 @@ func TestP06DirectoryPilots(t *testing.T) {
 	var dropAck atomic.Bool
 	var dropPage atomic.Int32
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/v2/application/directory/snapshots/page" && dropPage.Load() > 0 && dropPage.Add(-1) == 0 {
+		if r.URL.Path == "/v3/application/directory/snapshots/page" && dropPage.Load() > 0 && dropPage.Add(-1) == 0 {
 			return nil, errors.New("directory snapshot page interrupted")
 		}
-		if r.URL.Path == "/v2/application/directory/events/ack" && dropAck.CompareAndSwap(true, false) {
+		if r.URL.Path == "/v3/application/directory/events/ack" && dropAck.CompareAndSwap(true, false) {
 			return nil, errors.New("directory ACK connection interrupted")
 		}
 		return http.DefaultTransport.RoundTrip(r)
@@ -593,7 +593,7 @@ func TestP06DirectoryCapacity(t *testing.T) {
 	var limitReset time.Time
 	disconnect := true
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path != "/v2/application/directory/snapshots/page" {
+		if req.URL.Path != "/v3/application/directory/snapshots/page" {
 			return http.DefaultTransport.RoundTrip(req)
 		}
 		body, err := req.GetBody()

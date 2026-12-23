@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"open-auth/appdirectory"
 	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/memberactivity"
+	"open-auth/internal/authenticator/memberfeed"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -23,38 +25,38 @@ type DirectoryPolicy = appdirectory.DirectoryPolicy
 
 type DirectoryConfig struct {
 	DirectoryPolicy
-	Roots     []uuid.UUID `json:"root_ids"`
-	Duties    bool        `json:"include_duties"`
-	Positions bool        `json:"include_positions"`
-	HireDate  bool        `json:"include_hire_date,omitzero"`
+	Roots   []uuid.UUID `json:"root_ids"`
+	Duties  bool        `json:"include_duties"`
+	Display bool        `json:"include_display_name"`
 }
 
 type DirectoryConfiguration struct {
 	DirectoryConfig
-	Version uint64 `json:"expected_version,string"`
-	Reason  string `json:"reason"`
+	Version     uint64 `json:"expected_version,string"`
+	Reason      string `json:"reason"`
+	TreeVersion string `json:"sharing_tree_version,omitempty"`
 }
 
 type DirectoryStatus = appdirectory.DirectoryStatus
 
 type DirectoryAdminView struct {
 	DirectoryStatus
-	Roots        []uuid.UUID `json:"root_ids"`
-	Duties       bool        `json:"include_duties"`
-	Positions    bool        `json:"include_positions"`
-	HireDate     bool        `json:"include_hire_date"`
-	MappingReady bool        `json:"mapping_ready"`
-	Snapshot     *uint64     `json:"snapshot_watermark,string,omitempty"`
-	SourceAck    uint64      `json:"source_ack,string"`
-	Pending      uint64      `json:"source_pending,string"`
-	LagSeconds   int64       `json:"lag_seconds"`
+	Roots   []uuid.UUID `json:"root_ids"`
+	Duties  bool        `json:"include_duties"`
+	Display bool        `json:"include_display_name"`
+
+	MappingReady bool    `json:"mapping_ready"`
+	Snapshot     *uint64 `json:"snapshot_watermark,string,omitempty"`
+	SourceAck    uint64  `json:"source_ack,string"`
+	Pending      uint64  `json:"source_pending,string"`
+	LagSeconds   int64   `json:"lag_seconds"`
 }
 
 type directoryState struct {
 	DirectoryStatus
 	roots                                           []uuid.UUID
 	duties                                          bool
-	positions, hireDate                             bool
+	display                                         bool
 	reviewVersion, reviewCredential, reviewRecovery sql.Null[uint64]
 	sourceAck                                       uint64
 	sourceHigh                                      uint64
@@ -114,6 +116,15 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 		if r.version != in.Version {
 			return operation.Result{}, authenticator.ErrVersion
 		}
+		if in.TreeVersion != "" && in.Permission != "none" {
+			tree, e := ReadSharingTree(ctx, tx, uuid.Nil, id)
+			if e != nil {
+				return operation.Result{}, e
+			}
+			if tree.Revision != in.TreeVersion {
+				return operation.Result{}, authenticator.ErrVersion
+			}
+		}
 		if d.MappingMode == appdirectory.PartialMapping && in.MappingMode == appdirectory.CompleteMapping {
 			if err := tx.QueryRowContext(ctx, "SELECT generation FROM recovery_state WHERE singleton=1 FOR SHARE").Scan(&d.Recovery); err != nil {
 				return operation.Result{}, err
@@ -139,10 +150,13 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 			return operation.Result{}, err
 		}
 		epoch := uuid.New()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_directory SET mapping_mode=?,permission=?,local_accounts=?,root_ids=?,include_duties=?,include_positions=?,include_hire_date=?,
+		if _, err := tx.ExecContext(ctx, `UPDATE app_directory SET mapping_mode=?,permission=?,local_accounts=?,root_ids=?,include_duties=?,include_display_name=?,
 			scope_version=scope_version+1,epoch=?,ready=FALSE,source_ack=0,snapshot_watermark=NULL,ack_seq=0,delivered_seq=0,last_ack_at=NULL,
 			mapping_ready_version=NULL,mapping_ready_credential=NULL,mapping_ready_recovery=NULL WHERE registration_id=?`,
-			in.MappingMode, in.Permission, in.LocalAccounts, roots, in.Duties, in.Positions, in.HireDate, epoch[:], id[:]); err != nil {
+			in.MappingMode, in.Permission, in.LocalAccounts, roots, in.Duties, in.Display, epoch[:], id[:]); err != nil {
+			return operation.Result{}, err
+		}
+		if err := revokePersonnelSharing(ctx, tx, a.ID, r, op); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM app_directory_snapshot WHERE registration_id=?`, id[:]); err != nil {
@@ -155,16 +169,43 @@ func (p *Service) ConfigureDirectory(ctx context.Context, a session.Actor, id uu
 			return operation.Result{}, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE audit_entry SET safe_details=JSON_SET(safe_details,'$.registration_version',?,'$.scope_version',?,
-			'$.mapping_mode',?,'$.permission',?,'$.root_ids',CAST(? AS JSON),'$.include_duties',?,'$.include_positions',?,'$.include_hire_date',?,'$.local_accounts',?)
+			'$.mapping_mode',?,'$.permission',?,'$.root_ids',CAST(? AS JSON),'$.include_duties',?,'$.include_display_name',?,'$.local_accounts',?)
 			WHERE operation_id=? AND action=?`, strconv.FormatUint(r.version+1, 10), strconv.FormatUint(d.ScopeVersion+1, 10),
-			in.MappingMode, in.Permission, roots, in.Duties, in.Positions, in.HireDate, in.LocalAccounts, op[:], action)
+			in.MappingMode, in.Permission, roots, in.Duties, in.Display, in.LocalAccounts, op[:], action)
 		return operation.Result{ID: id, State: r.state, Version: strconv.FormatUint(r.version+1, 10)}, err
 	})
 }
 
+func revokePersonnelSharing(ctx context.Context, tx *sql.Tx, actor uuid.UUID, r registration, op uuid.UUID) error {
+	var auth uuid.UUID
+	var raw []byte
+	err := tx.QueryRowContext(ctx, "SELECT authorization,policy FROM stream_policy WHERE registration_id=? AND stream='personnel'", r.id[:]).Scan(&auth, &raw)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var before memberfeed.Policy
+	if err = json.Unmarshal(raw, &before); err != nil {
+		return err
+	}
+	if before.Expires != nil && !r.now.Before(*before.Expires) {
+		return expireSharing(ctx, tx, r.id, r.base, auth, before)
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM stream_policy WHERE registration_id=? AND stream='personnel'", r.id[:]); err != nil {
+		return err
+	}
+	details := map[string]any{"before": sharingAudit(before, auth), "after": sharingAudit(memberfeed.Policy{}, uuid.Nil), "change": "revoked"}
+	if err = operation.AuditDetails(ctx, tx, actor, r.base, uuid.Nil, r.id, op, "personnel_sharing_configure", details); err != nil {
+		return err
+	}
+	return NotifyPersonnelSharing(ctx, tx, memberactivity.Log{Operation: op, Actor: actor, Org: r.base}, r.id, auth, "revoked")
+}
+
 func (c DirectoryConfig) valid() bool {
-	return validMappingMode(c.MappingMode) && len(c.Roots) <= 64 &&
-		(c.Permission == "mirror" || c.Permission == "lookup" || (c.Permission == "none" && len(c.Roots) == 0 && !c.Positions && !c.HireDate)) &&
+	return (!c.Display || c.Permission == "mirror") && validMappingMode(c.MappingMode) && len(c.Roots) <= 64 &&
+		(c.Permission == "mirror" || c.Permission == "lookup" || (c.Permission == "none" && len(c.Roots) == 0 && !c.Display)) &&
 		(!c.Duties || c.Permission == "mirror") &&
 		(c.LocalAccounts == "disabled" || c.LocalAccounts == "maintenance" || (c.MappingMode == appdirectory.PartialMapping && c.LocalAccounts == "unmapped"))
 }
@@ -181,10 +222,10 @@ func (d directoryState) mappingReady(credentialVersion uint64) bool {
 func lockDirectoryState(ctx context.Context, tx *sql.Tx, id uuid.UUID) (directoryState, error) {
 	out := directoryState{DirectoryStatus: DirectoryStatus{Registration: id}}
 	var roots []byte
-	err := tx.QueryRowContext(ctx, `SELECT mapping_mode,permission,local_accounts,root_ids,include_duties,include_positions,include_hire_date,scope_version,epoch,
+	err := tx.QueryRowContext(ctx, `SELECT mapping_mode,permission,local_accounts,root_ids,include_duties,include_display_name,scope_version,epoch,
 		mapping_ready_version,mapping_ready_credential,mapping_ready_recovery,recovery_generation,ready,source_ack,ack_seq,delivered_seq,last_ack_at
 		FROM app_directory WHERE registration_id=? FOR UPDATE`, id[:]).
-		Scan(&out.MappingMode, &out.Permission, &out.LocalAccounts, &roots, &out.duties, &out.positions, &out.hireDate, &out.ScopeVersion, &out.Epoch,
+		Scan(&out.MappingMode, &out.Permission, &out.LocalAccounts, &roots, &out.duties, &out.display, &out.ScopeVersion, &out.Epoch,
 			&out.reviewVersion, &out.reviewCredential, &out.reviewRecovery,
 			&out.storedRecovery, &out.Ready, &out.sourceAck, &out.Acked, &out.Delivered, &out.LastAck)
 	if err != nil {
@@ -218,7 +259,7 @@ func (p *Service) AdminDirectory(ctx context.Context, a session.Actor, id uuid.U
 	if err := readDirectoryProgress(ctx, tx, r, &d); err != nil {
 		return out, err
 	}
-	out = DirectoryAdminView{DirectoryStatus: d.DirectoryStatus, Roots: d.roots, Duties: d.duties, Positions: d.positions, HireDate: d.hireDate,
+	out = DirectoryAdminView{DirectoryStatus: d.DirectoryStatus, Roots: d.roots, Duties: d.duties, Display: d.display,
 		MappingReady: d.mappingReady(r.credentialVersion), SourceAck: d.sourceAck}
 	if r.sessionPolicy == authenticator.AutonomousSessions {
 		return out, tx.Commit()

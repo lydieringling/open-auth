@@ -364,6 +364,7 @@ async function managerFlow(page) {
   await open(page, base + '/children/' + fixture.group, '组织详情');
   await page.getByText(/无权执行此操作/).waitFor();
   await open(page, '/orgs/' + fixture.group + '/members', '无法访问当前范围');
+  assert.equal(await page.locator('main header').getByRole('link', { name: '返回', exact: true }).getAttribute('href'), '/orgs');
   assert.equal(await page.getByRole('navigation', { name: '主导航' }).filter({ visible: true }).getByText('系统管理', { exact: true }).count(), 0);
   console.log('A01–A03 desktop scope, deep links, 409, legacy member and draft reset passed');
 
@@ -580,6 +581,14 @@ async function dutyAndSidebarFlow(page) {
     const expand = action(page, '展开导航');
     if (await expand.isVisible()) await expand.press('Enter');
     await nav.waitFor();
+    // MUI switches from the rail to a portal drawer at the mobile breakpoint.
+    // Wait for its layout and fonts before testing independent scrolling.
+    await nav.evaluate(async (element) => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const animations = element.closest('.MuiDrawer-root')?.getAnimations({subtree: true}) ?? [];
+      await Promise.allSettled(animations.filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished));
+    });
     const report = await nav.evaluate((element) => {
       const main = document.querySelector('main');
       const banner = document.querySelector('header');
@@ -816,7 +825,7 @@ async function memberFlow(page) {
   const listError = page.getByRole('alert').filter({ hasText: '服务暂时不可用，请稍后重试。' });
   await listError.waitFor();
   await page.unroute(applicationList);
-  await action(listError, '重试').click();
+  await action(page.getByRole('main'), '重试').click();
   await page.getByRole('heading', { name: 'M3 p04', exact: true }).waitFor();
   const ordinary = page.getByRole('region', { name: 'M3 p04' });
   const ordinaryTitle = ordinary.getByRole('link', { name: 'M3 p04', exact: true });
@@ -851,6 +860,7 @@ async function memberFlow(page) {
   await assertPageHeader(page);
   await assertLayout(page, 320, 'p04-mobile-dark.png');
   await open(page, '/system/accounts', '无法访问当前范围');
+  assert.equal(await page.locator('main header').getByRole('link', { name: '返回', exact: true }).getAttribute('href'), '/account');
   console.log('A07–A08 390px roster, focus, large tree, progress, 503 recovery and 320px dark navigation passed');
   await open(page, '/account/applications', '我的应用');
   const pilot = page.getByRole('region', { name: 'P05 Browser Pilot' });
@@ -944,7 +954,7 @@ async function systemFlow(page, staffId) {
   assert.equal(await action(page, '查询').count(), 0);
   await assertUserCell(page.getByRole('gridcell', { name: 'P04 Member', exact: true }));
   await openLink(page, '代建账号').click();
-  await select(page, '账号类型', '跨基地账号');
+  await select(page, '账号类型', '集团账号');
   await page.locator('input[name="name"]').fill('P04 Browser Cross');
   await page.locator('textarea[name="reason"]').fill('P04 system-managed cross-base account');
   const crossCreated = page.waitForResponse((response) => response.url().endsWith('/management/accounts') && response.request().method() === 'POST');
@@ -953,7 +963,7 @@ async function systemFlow(page, staffId) {
   assert(cross.id && cross.login_name);
   await closeResult(page);
   await open(page, '/system/accounts/' + cross.id, 'P04 Browser Cross');
-  await page.getByText('跨基地账号', { exact: true }).waitFor();
+  await page.getByText('集团账号', { exact: true }).waitFor();
   await action(page, '修改展示名').waitFor();
   await open(page, '/system/approvals/accounts', '审批待办');
   await page.getByRole('gridcell', { name: 'P04 Browser Cross', exact: true }).click();

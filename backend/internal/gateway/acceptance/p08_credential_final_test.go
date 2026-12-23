@@ -22,18 +22,19 @@ func TestP08HireDateKeepsActiveCredentials(t *testing.T) {
 	issue := func(purpose, channel, email string) operation.Result {
 		t.Helper()
 		var out operation.Result
-		requestJSON(t, f.admin, s.origin, "POST", endpoint+"/credential-actions", "", map[string]any{
+		requestJSON(t, f.user, s.origin, "POST", endpoint+"/credential-actions", "", map[string]any{
 			"purpose": purpose, "channel": channel, "email": email, "identity_verified": true,
-			"current_password": f.adminPassword, "reason": "Issue a controlled action before editing the date",
+			"acting_org_id": f.owner.Base, "current_password": f.password, "reason": "Issue a controlled action before editing the date",
 		}, &out, 200)
 		return out
 	}
+	hr := setupHR(t, f)
 	edit := func(date string) {
 		t.Helper()
 		before := p08Member(t, f, f.admin, uuid.Nil, member.id)
-		updated := p08HireDate(t, f, f.admin, uuid.Nil, member.id, date, before.Version, "", 200)
-		if updated.Version != fmt.Sprint(before.Version+1) {
-			t.Fatal("date edit did not advance optimistic concurrency")
+		hr.employment(t, f, member.id, date)
+		if p08Member(t, f, f.admin, uuid.Nil, member.id).Version != before.Version {
+			t.Fatal("personnel changed account")
 		}
 	}
 
@@ -72,7 +73,7 @@ func TestP08HireDateKeepsActiveCredentials(t *testing.T) {
 	loginBrowser(t, member.browser, s.origin, address, password, nil)
 	var updated profile.View
 	requestJSON(t, member.browser, s.origin, "GET", "/v1/profile", "", nil, &updated, 200)
-	if updated.HireDate == nil || *updated.HireDate != secondDate {
+	if p11SelfDate(t, f, member.browser) != secondDate {
 		t.Fatal("credential consumption did not preserve the edited date")
 	}
 }

@@ -3,6 +3,7 @@ package dbx
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -22,6 +23,8 @@ type request struct {
 // AuditFields holds verified identity and the known objects of a single request.
 type AuditFields struct {
 	Actor, ActingOrg, Subject, Registration, ScopeOrg uuid.UUID
+	Action                                            string
+	SafeDetails                                       map[string]any
 }
 
 func WithRequestID(ctx context.Context, id uuid.UUID) context.Context {
@@ -54,12 +57,19 @@ func Audit(ctx context.Context, tx *sql.Tx, account, registration uuid.UUID, act
 }
 
 func auditOutcome(ctx context.Context, tx *sql.Tx, fields AuditFields, action, outcome, code string) error {
+	details, err := safeAuditDetails(fields.SafeDetails)
+	if err != nil {
+		return err
+	}
+	if fields.Action != "" {
+		action = fields.Action
+	}
 	id := uuid.New()
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit_entry
-		(id,occurred_at,retain_until,category,actor_id,acting_org_id,subject_id,registration_id,scope_org_id,action,outcome,result_code,request_id)
-		VALUES (?,UTC_TIMESTAMP(6),TIMESTAMPADD(DAY,365,UTC_TIMESTAMP(6)),'security',?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_entry
+		(id,occurred_at,retain_until,category,actor_id,acting_org_id,subject_id,registration_id,scope_org_id,action,outcome,result_code,request_id,safe_details)
+		VALUES (?,UTC_TIMESTAMP(6),TIMESTAMPADD(DAY,365,UTC_TIMESTAMP(6)),'security',?,?,?,?,?,?,?,?,?,?)`,
 		id[:], NullableID(fields.Actor), NullableID(fields.ActingOrg), NullableID(fields.Subject), NullableID(fields.Registration),
-		NullableID(fields.ScopeOrg), action, outcome, code, NullableID(RequestID(ctx)))
+		NullableID(fields.ScopeOrg), action, outcome, code, NullableID(RequestID(ctx)), details)
 	return err
 }
 
@@ -72,12 +82,32 @@ func NullableID(id uuid.UUID) any {
 
 // AuditRead commits with a protected read. Denials and security results use Audit.
 func AuditRead(ctx context.Context, tx *sql.Tx, actor, org, subject, registration uuid.UUID, action string) error {
+	return AuditReadDetails(ctx, tx, actor, org, subject, registration, action, nil)
+}
+
+// AuditReadDetails accepts only allowlisted metadata, never response bodies.
+func AuditReadDetails(ctx context.Context, tx *sql.Tx, actor, org, subject, registration uuid.UUID, action string, meta map[string]any) error {
+	actingOrg := org
+	if actor == uuid.Nil && registration != uuid.Nil {
+		actingOrg = uuid.Nil
+	}
+	details, err := safeAuditDetails(meta)
+	if err != nil {
+		return err
+	}
 	id := uuid.New()
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit_entry
-		(id,occurred_at,retain_until,category,actor_id,acting_org_id,subject_id,registration_id,scope_org_id,action,outcome,result_code,request_id)
-		VALUES (?,UTC_TIMESTAMP(6),TIMESTAMPADD(DAY,30,UTC_TIMESTAMP(6)),'routine_read',?,?,?,?,?,?,'success','OK',?)`,
-		id[:], NullableID(actor), NullableID(org), NullableID(subject), NullableID(registration), NullableID(org), action, NullableID(RequestID(ctx)))
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_entry
+		(id,occurred_at,retain_until,category,actor_id,acting_org_id,subject_id,registration_id,scope_org_id,action,outcome,result_code,request_id,safe_details)
+		VALUES (?,UTC_TIMESTAMP(6),TIMESTAMPADD(DAY,30,UTC_TIMESTAMP(6)),'routine_read',?,?,?,?,?,?,'success','OK',?,?)`,
+		id[:], NullableID(actor), NullableID(actingOrg), NullableID(subject), NullableID(registration), NullableID(org), action, NullableID(RequestID(ctx)), details)
 	return err
+}
+
+func safeAuditDetails(meta map[string]any) ([]byte, error) {
+	if len(meta) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(meta)
 }
 
 // AuditResponse records the returned outcome when no matching use-case audit exists.
@@ -89,11 +119,14 @@ func AuditResponse(ctx context.Context, db *sql.DB, action string, status int, c
 	defer tx.Rollback()
 	id := RequestID(ctx)
 	fields := *RequestAudit(ctx)
+	if fields.Action != "" {
+		action = fields.Action
+	}
 	var exists bool
 	if status < 400 {
 		err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit_entry WHERE request_id=?)", id[:]).Scan(&exists)
 		if err == nil && !exists {
-			err = AuditRead(ctx, tx, fields.Actor, fields.ScopeOrg, fields.Subject, fields.Registration, action)
+			err = AuditReadDetails(ctx, tx, fields.Actor, fields.ScopeOrg, fields.Subject, fields.Registration, action, fields.SafeDetails)
 		}
 	} else {
 		if code == "" {

@@ -77,10 +77,14 @@ func writeActor[T any](g routes, allowCrossBase bool, run func(context.Context, 
 }
 
 func writePlatformID[T any](g routes, run func(context.Context, session.Actor, uuid.UUID, string, T) (operation.Result, error)) http.HandlerFunc {
+	return writePlatformIDLimit(g, run, 16384)
+}
+
+func writePlatformIDLimit[T any](g routes, run func(context.Context, session.Actor, uuid.UUID, string, T) (operation.Result, error), limit int64) http.HandlerFunc {
 	return g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		var in T
-		if err != nil || !httpx.ReadJSON(w, r, &in) {
+		if err != nil || !httpx.ReadJSONLimit(w, r, &in, limit) {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}

@@ -68,6 +68,8 @@ def pack(label, points):
 
 locale = root / "src/i18n/zh-CN"
 integration = root.parents[1] / "backend/internal/gateway/internal/public/integration"
-ui = codepoints(locale.glob("*.ts"))
+management = root / "src/views/management"
+ui = codepoints([*locale.glob("*.ts"), *management.glob("Personnel*.tsx"),
+                 management / "ApplicationLifecycle.tsx", management / "AccountOverview.tsx"])
 pack("ui", ui)
 pack("manual", codepoints([locale / "manual.md", integration / "guide.md", integration / "protocol.md"]) - ui)

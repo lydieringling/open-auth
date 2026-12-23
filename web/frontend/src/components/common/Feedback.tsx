@@ -6,7 +6,6 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../api/client';
 import { i18n } from '../../i18n';
@@ -16,12 +15,16 @@ import CopyValue from './CopyValue';
 type ErrorCode = keyof CustomTypeOptions['resources']['errors']['codes'];
 
 const statusCodes: Partial<Record<number, ErrorCode>> = {
+  400: 'INVALID_REQUEST',
   401: 'SESSION_REQUIRED',
   403: 'ACCESS_DENIED',
   404: 'NOT_FOUND',
   409: 'CONFLICT',
+  410: 'TERMINAL_STATE',
+  412: 'PRECONDITION_FAILED',
   429: 'RATE_LIMITED',
   503: 'DEPENDENCY_UNAVAILABLE',
+  504: 'DEADLINE_EXCEEDED',
 };
 
 function errorCode({ code, status }: ApiError): ErrorCode | undefined {
@@ -35,21 +38,15 @@ export function Failure({ error, retry }: { error: unknown; retry?: () => void }
   const message = apiError ? t(code ? `codes.${code}` : 'generic') : t('connection');
 
   return (
-    <Alert severity="error"
-      action={retry && <Button color="inherit" size="small" onClick={retry}>{t('common:actions.retry')}</Button>}
-      sx={{
-        minWidth: 0,
-        alignItems: 'center',
-        [`& .${alertClasses.icon}`]: { flexShrink: 0, py: 0 },
-        [`& .${alertClasses.message}`]: { overflowWrap: 'anywhere' },
-        [`& .${alertClasses.action}`]: { flexShrink: 0, py: 0 },
-      }}>
-      {message}
-      {apiError?.requestId && <Stack spacing={0.25} sx={{ mt: 0.5 }}>
-        <Typography variant="caption">{t('common:feedback.requestId')}</Typography>
-        <CopyValue key={apiError.requestId} value={apiError.requestId} label={t('common:feedback.copyRequestId')} />
-      </Stack>}
-    </Alert>
+    <Stack spacing={1.5} sx={{ minWidth: 0, width: '100%' }}>
+      <Alert severity="error" sx={{ minWidth: 0, alignItems: 'center',
+        [`& .${alertClasses.icon}`]: { flexShrink: 0 },
+        [`& .${alertClasses.message}`]: { minWidth: 0, overflowWrap: 'anywhere' },
+      }}>{message}</Alert>
+      {apiError?.requestId && <CopyValue key={apiError.requestId} value={apiError.requestId}
+        caption={t('common:feedback.requestId')} label={t('common:feedback.copyRequestId')} />}
+      {retry && <Button variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }} onClick={retry}>{t('common:actions.retry')}</Button>}
+    </Stack>
   );
 }
 

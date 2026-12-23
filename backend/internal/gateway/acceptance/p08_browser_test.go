@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/operation"
+	"open-auth/internal/authenticator/personnel"
 	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/gateway/webui"
 )
@@ -22,7 +23,8 @@ func TestP08Browser(t *testing.T) {
 	}
 	f := newM3Fixture(t)
 	s := f.s
-	dept := p06Organization(t, f, f.owner.Base, f.owner.ID, "department", "P08 浏览器部门")
+	manager := consolePerson(t, f, f.owner.Base, "P11 部门管理员")
+	dept := p06Organization(t, f, f.owner.Base, manager.id, "department", "P08 浏览器部门")
 	member := consolePerson(t, f, dept, "P08 浏览器成员")
 	admin := p06Me(t, s, f.admin)
 	var adminProfile operation.Result
@@ -64,6 +66,34 @@ func TestP08Browser(t *testing.T) {
 		t.Fatalf("build the frontend before P08 browser acceptance: %v", err)
 	}
 	s.rebuild(t)
+	p11EmploymentFixture := issueHRFixture(t, f, true)
+	p11EmploymentFixture.employment(t, f, member.id, "2018-06-07")
+	// The personnel query APIs use sealed cursors with fixed 50-row batches.
+	// Seed inert, unverified accounts and completed requests in the isolated
+	// acceptance database to exercise the browser across that boundary without
+	// publishing extra notifications or review tasks. Live mutations are tested
+	// separately against the active member and the actual HR grants above.
+	const paginationRows = 51
+	for i := 1; i <= paginationRows; i++ {
+		id := uuid.New()
+		sqlExec(t, s.db, `INSERT INTO account (id,home_base_id,login_name,display_name,state,created_at)
+ VALUES (?,?,?,?,'pending',UTC_TIMESTAMP(6))`, id[:], f.owner.Base[:], fmt.Sprintf("p11-page-%02d", i), fmt.Sprintf("P11 page candidate %02d", i))
+		in := proposal(id, personnel.Fact{ID: uuid.New(), Kind: "employment", From: "2018-06-07"})
+		in.Base = f.owner.Base
+		in.Grant = p11EmploymentFixture.editID
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqlExec(t, s.db, `INSERT INTO personnel_request (id,base_id,person_id,applicant,proposal,state,version,effective_at,expires_at,decided_at)
+ VALUES (?,?,?,?,?,'withdrawn',2,?,TIMESTAMPADD(DAY,14,UTC_TIMESTAMP(6)),UTC_TIMESTAMP(6))`,
+			in.ID[:], in.Base[:], id[:], p11EmploymentFixture.editor.id[:], raw, in.Effective.UTC())
+	}
+	var position operation.Result
+	requestJSON(t, f.user, s.origin, "POST", "/v1/management/organizations/"+f.owner.Base.String()+"/positions", "", map[string]any{
+		"code": "P11-FIX", "name": "P11 operator", "enabled": true, "reason": "P11 browser appointment fixture",
+	}, &position, 200)
+	delegatee := consolePerson(t, f, f.owner.Base, "P11 Delegated member")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); s.platform.RunNotifications(ctx) }()
@@ -71,16 +101,29 @@ func TestP08Browser(t *testing.T) {
 	input, err := json.Marshal(struct {
 		Origin            string
 		Admin             consoleIdentity
+		Owner             consoleIdentity
+		Delegatee         consoleIdentity
+		Editor            consoleIdentity
+		Reviewer          consoleIdentity
+		Manager           consoleIdentity
 		Member            consoleIdentity
 		Cross             consoleIdentity
 		MemberID          uuid.UUID
+		BaseID            uuid.UUID
+		DelegateeID       uuid.UUID
 		DepartmentID      uuid.UUID
+		PositionID        uuid.UUID
+		EditorGrantID     uuid.UUID
+		PaginationRows    int
 		AdminAudit        uuid.UUID
 		PermissionMessage uuid.UUID
 		RegistrationIDs   []uuid.UUID
 	}{
 		Origin: s.origin, Admin: consoleIdentity{Login: "acceptance-admin", Password: f.adminPassword},
-		Member: member, Cross: cross, MemberID: member.id, DepartmentID: dept, AdminAudit: adminAudit,
+		Owner: consoleIdentity{Login: f.login, Password: f.password}, Delegatee: delegatee, BaseID: f.owner.Base, DelegateeID: delegatee.id,
+		Reviewer: p11EmploymentFixture.reviewer, Editor: p11EmploymentFixture.editor, Manager: manager,
+		Member: member, Cross: cross, MemberID: member.id, DepartmentID: dept, PositionID: position.ID, AdminAudit: adminAudit,
+		EditorGrantID: p11EmploymentFixture.editID, PaginationRows: paginationRows,
 		PermissionMessage: permissionMessage, RegistrationIDs: []uuid.UUID{regs[0].ID, regs[1].ID},
 	})
 	if err != nil {

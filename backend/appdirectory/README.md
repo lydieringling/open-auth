@@ -1,6 +1,8 @@
 # 应用组织目录消费者
 
-目录消费者通过 `/v2/application/directory` 访问。获准镜像的登记维护独立的组织、人员、关系、目录 Inbox 和快照暂存页。同一登记的实例共用业务库，驱动以 UTC 解析时间。 [目录 DDL](schema.sql) · [安全事件 Inbox](../appinbox/schema.sql) · [业务库升级](../../schemas/README.md#业务库中的目录消费者基线)
+目录消费者通过 `/v3/application/directory` 访问。获准镜像的登记维护独立的组织、人员、关系、目录 Inbox 和快照暂存页。同一登记的实例共用业务库，驱动以 UTC 解析时间。 [目录 DDL](schema.sql) · [安全事件 Inbox](../appinbox/schema.sql) · [业务库升级](../../schemas/README.md#业务库中的目录消费者基线)
+
+切换基线 17 前，旧业务库停写备份后执行 [upgrade-p11.sql](upgrade-p11.sql)，清理暂存、目录收件箱及活动镜像，再启动新版重新同步。脚本中断时保持停写，重新执行整份脚本。目标结构已完成的库可以重跑并保留现有投影。显示名可缺省，以人员键预配。目录关系不再包含职位，人员不再包含入职日期。档案另用 [appstreams](../appstreams/README.md)。
 
 镜像任务调用 `Consumer.Sync`，安全撤销独立推进。限流、断线或重启后从首个未持久化页恢复。原子安装快照并确认后，按事件 ID 和序号应用增量。业务查询匹配当前授权代次和活动投影，用 `fresh_at` 核对水位。超出业务时效时暂停依赖关系的写入或在线核验。
 

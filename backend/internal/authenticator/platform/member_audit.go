@@ -2,7 +2,7 @@ package platform
 
 import (
 	"context"
-	"encoding/json/v2"
+
 	"net/url"
 	"time"
 
@@ -32,7 +32,8 @@ type MemberAuditEntry struct {
 }
 
 const memberAuditRead = `SELECT id,occurred_at,actor_id,actor_name,acting_org_id,acting_org_name,approval_id,changes
-	FROM member_activity WHERE recipient_id=? AND retain_until>UTC_TIMESTAMP(6)`
+	FROM member_activity WHERE recipient_id=? AND retain_until>UTC_TIMESTAMP(6)
+	AND (changes->>'$[0].action' NOT IN ` + hrTaskActions + ` OR JSON_CONTAINS(CAST(? AS JSON), JSON_QUOTE(BIN_TO_UUID(id))))`
 
 func scanMemberAudit(row interface{ Scan(...any) error }) (MemberAuditEntry, error) {
 	var e MemberAuditEntry
@@ -40,7 +41,7 @@ func scanMemberAudit(row interface{ Scan(...any) error }) (MemberAuditEntry, err
 	if err := row.Scan(&e.ID, &e.At, &e.Actor, &e.ActorName, &e.Org, &e.OrgName, &e.Approval, &changes); err != nil {
 		return e, operation.DomainError(err)
 	}
-	return e, json.Unmarshal(changes, &e.Changes)
+	return e, memberactivity.Decode(changes, &e.Changes)
 }
 
 func (p *Service) MemberAuditPage(ctx context.Context, a session.Actor, f MemberAuditFilter) (Page[MemberAuditEntry], error) {
@@ -48,7 +49,7 @@ func (p *Service) MemberAuditPage(ctx context.Context, a session.Actor, f Member
 	if f.Limit == 0 {
 		f.Limit = pageSize
 	}
-	if !enumFilter(f.Category, "identity", "credential", "organization", "permission", "approval", "status") || f.Limit < 1 || f.Limit > 100 ||
+	if !enumFilter(f.Category, "identity", "credential", "organization", "permission", "approval", "status", "personnel") || f.Limit < 1 || f.Limit > 100 ||
 		(!f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To)) {
 		return page, engine.ErrInput
 	}
@@ -66,8 +67,12 @@ func (p *Service) MemberAuditPage(ctx context.Context, a session.Actor, f Member
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return page, err
 	}
+	tasks, err := hrTaskFilter(ctx, tx, a.ID, uuid.Nil)
+	if err != nil {
+		return page, err
+	}
 	query := memberAuditRead
-	args := []any{a.ID[:]}
+	args := []any{a.ID[:], tasks}
 	if f.Category != "" {
 		query += ` AND JSON_CONTAINS(changes,JSON_OBJECT('category',?))`
 		args = append(args, f.Category)
@@ -124,7 +129,11 @@ func (p *Service) MemberAudit(ctx context.Context, a session.Actor, id uuid.UUID
 	if err := session.LockActor(ctx, tx, a); err != nil {
 		return out, err
 	}
-	out, err = scanMemberAudit(tx.QueryRowContext(ctx, memberAuditRead+" AND id=?", a.ID[:], id[:]))
+	tasks, err := hrTaskFilter(ctx, tx, a.ID, id)
+	if err != nil {
+		return out, err
+	}
+	out, err = scanMemberAudit(tx.QueryRowContext(ctx, memberAuditRead+" AND id=?", a.ID[:], tasks, id[:]))
 	if err != nil {
 		return out, err
 	}

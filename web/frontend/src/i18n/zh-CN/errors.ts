@@ -13,6 +13,7 @@ export default {
     PRECONDITION_REQUIRED: '缺少当前版本，请刷新后重试。',
     TERMINAL_STATE: '记录已结束，当前操作不可用。',
     IMAGE_TOO_LARGE: '图片超过大小限制。',
+    FILE_TOO_LARGE: '档案文件超过 10 MiB 大小限制，请选择较小的文件。',
     UNSUPPORTED_IMAGE_TYPE: '请选择 JPEG 或 PNG 图片。',
     INVALID_IMAGE: '图片内容无效或超出像素限制。',
     DEADLINE_EXCEEDED: '服务处理超时，请查询原操作确认结果。',

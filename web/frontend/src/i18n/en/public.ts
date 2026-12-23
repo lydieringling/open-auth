@@ -1,6 +1,6 @@
 export default {
   notFound: {
-    title: '404 · Page not found',
+    title: 'Page not found',
     description: 'The page may have moved or the link may be incorrect.',
   },
   overview: {
@@ -32,7 +32,7 @@ export default {
     expand: 'Expand sections',
     collapse: 'Collapse sections',
     backToContents: 'Back to contents',
-    introduction: 'Find help from your first sign-in through launching applications. Developers can consult the guide and protocol below.',
+    introduction: 'Find help with accounts, organization management, personnel records and applications. Application maintainers can consult the guide and protocol below.',
     documents: {
       title: 'Integration documents',
       tableLabel: 'Document table',

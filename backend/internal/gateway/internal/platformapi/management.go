@@ -98,13 +98,12 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		q := r.URL.Query()
-		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind", "hire_from", "hire_to") {
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
 		out, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
 			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
-			HireFrom: q.Get("hire_from"), HireTo: q.Get("hire_to"),
 		}, false)
 		reply(w, out, err, http.StatusOK)
 	}))
@@ -135,13 +134,12 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		q := r.URL.Query()
-		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind", "hire_from", "hire_to") {
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
 		page, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
 			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
-			HireFrom: q.Get("hire_from"), HireTo: q.Get("hire_to"),
 		}, true)
 		if err != nil {
 			httpx.BusinessError(w, err)
@@ -243,7 +241,7 @@ func (g routes) registerManagement(register registerRoute) {
 	register("POST "+api+"/management/accounts/{id}/status", writePlatformID(g, p.ChangeStatus))
 	register("POST "+api+"/management/accounts/{id}/display-name", writePlatformID(g, p.Profiles.ManagedName))
 	register("POST "+api+"/management/accounts/{id}/login-alias", writePlatformID(g, p.ManageAlias))
-	register("POST "+api+"/management/accounts/{id}/hire-date", writePlatformID(g, p.SetHireDate))
+
 	register("POST "+api+"/management/accounts/{id}/credential-actions", writePlatformID(g, p.Credentials.IssueCredential))
 	register("POST "+api+"/management/registrations", writePlatform(g, p.Applications.RegisterApplication))
 	register("POST "+api+"/management/grants", writePlatform(g, p.Applications.Grant))

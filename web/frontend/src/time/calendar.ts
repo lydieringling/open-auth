@@ -4,17 +4,30 @@ export function accountTimeZone(zone?: string) {
   return !zone || zone === 'Etc/GMT-8' ? defaultTimeZone : zone;
 }
 
+export function displayTimeZone(preference?: string) {
+  const zone = accountTimeZone(preference);
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return zone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return defaultTimeZone;
+  }
+}
+
 export interface LocalTime {
   value: string;
   instant?: string;
 }
 
-export function localTimeFor(instant: Date, timeZone: string): LocalTime {
+export function localTimeFor(instant: Date, timeZone: string, seconds = false): LocalTime {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
     timeZone, calendar: 'iso8601', numberingSystem: 'latn', hourCycle: 'h23',
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
   }).formatToParts(instant).map(({ type, value }) => [type, value]));
-  return { value: `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`, instant: instant.toISOString() };
+  const value = `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}` + (seconds ? `:${parts.second}` : '');
+  const rounded = new Date(instant.getTime() - instant.getUTCMilliseconds() - (seconds ? 0 : Number(parts.second) * 1000));
+  return { value, instant: rounded.toISOString() };
 }
 
 function wallClock(formatter: Intl.DateTimeFormat, instant: number) {
@@ -50,7 +63,10 @@ export function resolveLocalTime(input: LocalTime, timeZone: string) {
 }
 
 export function compareInstants(a: string, b: string) {
-  const key = (value: string) => value.replace(/(\.\d+)?Z$/, (_, fraction = '') =>
-    '.' + fraction.slice(1).padEnd(9, '0') + 'Z');
-  return key(a).localeCompare(key(b));
+  const milliseconds = Date.parse(a) - Date.parse(b);
+  if (milliseconds) return milliseconds;
+  // Date.parse retains milliseconds. Compare the remaining fractional digits
+  // for equal milliseconds, including values written with an explicit offset.
+  const fraction = (value: string) => (value.match(/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/)?.[1] ?? '').padEnd(9, '0').slice(3, 9);
+  return fraction(a).localeCompare(fraction(b));
 }

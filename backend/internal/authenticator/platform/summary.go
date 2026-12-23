@@ -75,6 +75,35 @@ func (out *WorkbenchSummary) count(ctx context.Context, tx *sql.Tx, a session.Ac
 			return err
 		}
 		out.Counts["requests_pending"] = pending
+		if !a.System {
+			grants, e := hrGrants(ctx, tx, " AND g.account_id=? AND g.role IN ('lead','reviewer')", a.ID[:])
+			if e != nil {
+				return e
+			}
+			if len(grants) > 0 {
+				ids, e := hrIDs(ctx, tx, "SELECT id FROM personnel_request WHERE base_id=? AND state='pending' AND expires_at>UTC_TIMESTAMP(6) AND applicant<>?", grants[0].Base[:], a.ID[:])
+				if e != nil {
+					return e
+				}
+				var count int64
+				for _, id := range ids {
+					r, e := readHRRequest(ctx, tx, id)
+					if e != nil {
+						return e
+					}
+					if r.In.authorized(ctx, tx, r.Applicant, r.In.Grant, false) != nil {
+						continue
+					}
+					for _, g := range grants {
+						if r.In.authorized(ctx, tx, a.ID, g.ID, true) == nil {
+							count++
+							break
+						}
+					}
+				}
+				out.Counts["personnel_actionable"] = count
+			}
+		}
 		return nil
 	}
 	var approvals, activations int64

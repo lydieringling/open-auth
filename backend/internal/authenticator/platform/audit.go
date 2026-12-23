@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"strings"
@@ -38,18 +39,20 @@ var auditField = map[string]string{
 }
 
 type AuditEntry struct {
-	Field        string     `json:"field,omitempty"`
-	ID           uuid.UUID  `json:"id"`
-	At           time.Time  `json:"occurred_at"`
-	Actor        *uuid.UUID `json:"actor_id,omitempty"`
-	Subject      *uuid.UUID `json:"subject_id,omitempty"`
-	Org          *uuid.UUID `json:"scope_org_id,omitempty"`
-	Registration *uuid.UUID `json:"registration_id,omitempty"`
-	Action       string     `json:"action"`
-	Outcome      string     `json:"outcome"`
-	Result       string     `json:"result_code"`
-	Request      *uuid.UUID `json:"request_id,omitempty"`
-	Operation    *uuid.UUID `json:"operation_id,omitempty"`
+	Field        string                    `json:"field,omitempty"`
+	ID           uuid.UUID                 `json:"id"`
+	At           time.Time                 `json:"occurred_at"`
+	Actor        *uuid.UUID                `json:"actor_id,omitempty"`
+	Subject      *uuid.UUID                `json:"subject_id,omitempty"`
+	Org          *uuid.UUID                `json:"scope_org_id,omitempty"`
+	ActingOrg    *uuid.UUID                `json:"acting_org_id,omitempty"`
+	Registration *uuid.UUID                `json:"registration_id,omitempty"`
+	Action       string                    `json:"action"`
+	Outcome      string                    `json:"outcome"`
+	Result       string                    `json:"result_code"`
+	Request      *uuid.UUID                `json:"request_id,omitempty"`
+	Operation    *uuid.UUID                `json:"operation_id,omitempty"`
+	Details      map[string]jsontext.Value `json:"details,omitempty"`
 }
 
 type AuditPage struct {
@@ -114,8 +117,8 @@ func (p *Service) AuditPage(ctx context.Context, a session.Actor, filter AuditFi
 		FROM audit_entry WHERE retain_until>UTC_TIMESTAMP(6) AND occurred_at>=? AND occurred_at<=?`
 	args := []any{cursor.From, cursor.To}
 	if filter.Org != uuid.Nil {
-		query += " AND scope_org_id=?"
-		args = append(args, filter.Org[:])
+		query += " AND (scope_org_id=? OR (LEFT(action,10)='personnel_' AND acting_org_id=? AND category='business_write'))"
+		args = append(args, filter.Org[:], filter.Org[:])
 	}
 	if !a.System {
 		query += " AND category='business_write'"
